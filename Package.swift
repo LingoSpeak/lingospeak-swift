@@ -20,7 +20,23 @@ let package = Package(
         ),
         .target(
             name: "LingoSpeak",
-            dependencies: ["LingoSpeakCore"]
+            dependencies: ["LingoSpeakCore"],
+            // What the runtime's static library needs from the system, from the link-flags.txt
+            // that scripts/bootstrap.sh writes beside the binary.
+            linkerSettings: [
+                .linkedFramework("Accelerate"),
+                .linkedFramework("CoreFoundation"),
+                .linkedFramework("CoreGraphics"),
+                .linkedFramework("CoreML"),
+                .linkedFramework("CoreVideo"),
+                .linkedFramework("Foundation"),
+                .linkedFramework("ImageIO"),
+                .linkedFramework("Metal"),
+                .linkedFramework("MetalKit"),
+                .linkedLibrary("c++"),
+                .linkedLibrary("iconv"),
+                .linkedLibrary("objc"),
+            ]
         ),
         .target(
             name: "LingoSpeakUI",

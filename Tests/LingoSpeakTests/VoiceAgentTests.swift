@@ -72,5 +72,9 @@ final class VoiceAgentTests: XCTestCase {
             XCTAssertFalse(timeline.transcript.isEmpty)
             XCTAssertNotNil(timeline.speechEndMs)
         }
+        let latency = timelines.first?.speechEndToFirstAudioMs.map { String(format: "%.0f ms", $0) }
+        print(
+            "AGENT heard \"\(transcript)\", replied \"\(reply)\", speech end to first audio: \(latency ?? "n/a")"
+        )
     }
 }
