@@ -9,7 +9,7 @@ import SwiftUI
     import UIKit
 #endif
 
-/// A SwiftUI view that shows an ``LingoSpeak/AvatarEngine``'s frames.
+/// A SwiftUI view that shows an `AvatarEngine`'s frames.
 ///
 /// ```swift
 /// struct ContentView: View {
@@ -27,9 +27,9 @@ import SwiftUI
 /// state that changes per frame, so SwiftUI does not re-render 25 times a second. The picture is
 /// scaled to fit the view and keeps its aspect ratio.
 ///
-/// The view subscribes to the engine's ``LingoSpeak/AvatarEngine/frames()`` when it appears and
+/// The view subscribes to the engine's `AvatarEngine.frames()` when it appears and
 /// cancels the subscription when it is removed. It shows pictures only: the sound of the frames is
-/// played by a ``LingoSpeak/VoiceAgent``, or by the app.
+/// played by a `VoiceAgent`, or by the app.
 public struct AvatarView {
     /// The engine whose frames are shown.
     public let engine: AvatarEngine
