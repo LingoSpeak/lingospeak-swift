@@ -1,0 +1,66 @@
+import AVFoundation
+import CoreGraphics
+import CoreVideo
+import Foundation
+import VideoToolbox
+
+/// One frame of the avatar: the picture and the 40 ms of audio it shows.
+///
+/// A frame is a copy. Its pixels and samples were copied out of the engine before the engine was
+/// asked for the next frame, so a frame can be kept, passed between tasks and drawn later. Nothing
+/// in it changes after it is made, which is what makes it safe to send across actors.
+///
+/// Reply frames carry the reply's audio, aligned with the picture: show the frame and play its
+/// ``audio`` at the same moment. Idle frames (``isIdle``) carry 40 ms of silence.
+public struct AvatarFrame: @unchecked Sendable {
+    /// The frame's position in the engine's output, from 0. Reply frames count from the start of
+    /// their reply.
+    public let index: Int
+    /// The picture: BGRA, 8 bits a channel, IOSurface-backed, so it can be shown in a layer or a
+    /// Metal texture without another copy.
+    public let pixelBuffer: CVPixelBuffer
+    /// The audio this frame shows: mono float32 at ``audioRate``, exactly 40 ms
+    /// (`audioRate / 25` samples).
+    public let audio: AVAudioPCMBuffer
+    /// The sample rate of ``audio`` in hertz: the rate the reply's audio was fed at, such as
+    /// 16000, or 24000 for the voice agent's speech.
+    public let audioRate: Double
+    /// Whether the mouth moves for speech on this frame.
+    public let isSpeech: Bool
+    /// Whether this is the last frame of a reply.
+    public let endsReply: Bool
+    /// Seconds into the reply at which this frame's audio starts: 0 on a reply's first frame.
+    /// `nil` on idle frames and on the closing frame of an interrupted reply.
+    public let audioTime: TimeInterval?
+
+    /// Whether this frame belongs to no reply: the avatar idling, or the closing frame of an
+    /// interrupted reply.
+    public var isIdle: Bool { audioTime == nil }
+
+    /// The picture as an image, made from ``pixelBuffer`` on each call. Prefer the pixel buffer
+    /// for display; this is for saving or inspecting a frame.
+    public var image: CGImage? {
+        var image: CGImage?
+        VTCreateCGImageFromCVPixelBuffer(pixelBuffer, options: nil, imageOut: &image)
+        return image
+    }
+
+    /// The width of the picture in pixels.
+    public var width: Int { CVPixelBufferGetWidth(pixelBuffer) }
+
+    /// The height of the picture in pixels.
+    public var height: Int { CVPixelBufferGetHeight(pixelBuffer) }
+
+    init(
+        index: Int, pixelBuffer: CVPixelBuffer, audio: AVAudioPCMBuffer, audioRate: Double,
+        isSpeech: Bool, endsReply: Bool, audioTime: TimeInterval?
+    ) {
+        self.index = index
+        self.pixelBuffer = pixelBuffer
+        self.audio = audio
+        self.audioRate = audioRate
+        self.isSpeech = isSpeech
+        self.endsReply = endsReply
+        self.audioTime = audioTime
+    }
+}
