@@ -38,11 +38,13 @@ public struct EngineStats: Sendable, Codable, Equatable {
     public var compose: StageStats
     /// The whole frame's time.
     public var total: StageStats
-    /// For each model, how many of its operations Core ML planned on each processor.
+    /// For each model, how many of its operations Core ML planned on each processor. Empty until
+    /// the models are loaded.
     public var plans: [ComputePlan]
-    /// The compute units the engine was asked to use, by model, as the runtime names them.
+    /// The compute units the engine was asked to use: `encoder` and `visual`, each `cpu`, `gpu`,
+    /// `ane` or `all`.
     public var compute: [String: String]
-    /// The pacing the engine was opened with, as the runtime names it.
+    /// The pacing the engine was opened with: `realtime` or `unpaced`.
     public var pacing: String?
 
     enum CodingKeys: String, CodingKey {
@@ -138,36 +140,18 @@ public struct StageStats: Sendable, Codable, Equatable {
     }
 }
 
-/// Where Core ML planned one model's operations.
+/// Where Core ML planned the operations of one of the engine's models.
 public struct ComputePlan: Sendable, Codable, Equatable {
-    /// The model, such as the audio encoder or the visual model.
-    public var model: String
-    /// How many operations were planned on each processor, by the runtime's name for it.
-    public var operations: [String: Int]
-
-    enum CodingKeys: String, CodingKey {
-        case model, operations
+    /// The operations planned on one processor.
+    public struct Placement: Sendable, Codable, Equatable {
+        /// The processor, as Core ML names it, such as `MLNeuralEngineComputeDevice`.
+        public var device: String
+        /// How many of the model's operations were planned on it.
+        public var operations: Int
     }
 
-    /// Reads a plan written as `{"model": ..., "operations": {...}}` or as the pair
-    /// `[model, [[processor, count], ...]]`.
-    public init(from decoder: any Decoder) throws {
-        if let container = try? decoder.container(keyedBy: CodingKeys.self),
-            let model = try? container.decode(String.self, forKey: .model)
-        {
-            self.model = model
-            operations = try container.decodeIfPresent([String: Int].self, forKey: .operations) ?? [:]
-            return
-        }
-        var pair = try decoder.unkeyedContainer()
-        model = try pair.decode(String.self)
-        var counts = try pair.nestedUnkeyedContainer()
-        var operations: [String: Int] = [:]
-        while !counts.isAtEnd {
-            var entry = try counts.nestedUnkeyedContainer()
-            let processor = try entry.decode(String.self)
-            operations[processor, default: 0] += try entry.decode(Int.self)
-        }
-        self.operations = operations
-    }
+    /// The model's stage in the engine: `encoder` or `visual`.
+    public var stage: String
+    /// The processors the model's operations were planned on.
+    public var placements: [Placement]
 }

@@ -45,10 +45,11 @@ final class DecodingTests: XCTestCase {
 
     func testTimelineEvent() throws {
         let json = #"""
-            {"event":"timeline","turn":3,"speech_start_ms":560,"speech_end_ms":3343,
+            {"event":"turn_timeline","turn":3,"speech_start_ms":560,"speech_end_ms":3343,
              "pause_ms":3573,"endpoint_ms":3773,"stt_start_ms":3589,"stt_done_ms":3672,
              "llm_start_ms":3673,"llm_first_token_ms":3713,"first_piece_ms":3734,
-             "tts_first_audio_ms":3897,"audio_start_ms":3897,"speculated":true,
+             "tts_first_audio_ms":3897,"audio_start_ms":3897,"speech_end_to_first_audio_ms":554,
+             "speculated":true,
              "speculation_kept":true,"interrupted":false,
              "transcript":"I would like a cup of green tea with milk, please.",
              "reply":"Green tea with milk sounds lovely."}
@@ -98,7 +99,10 @@ final class DecodingTests: XCTestCase {
              "encoder":{"count":120,"p50":4.3,"p95":4.9,"p99":5.1,"mean":4.4,"max":6.0},
              "visual":{"count":120,"p50":1.2,"p95":1.3,"p99":1.4,"mean":1.2,"max":1.5},
              "compose":{"count":120,"p50":1.6,"p95":1.6,"p99":1.7,"mean":1.6,"max":1.9},
-             "total":{"count":120,"p50":7.1,"p95":7.5,"p99":7.6,"mean":7.2,"max":8.0}}
+             "total":{"count":120,"p50":7.1,"p95":7.5,"p99":7.6,"mean":7.2,"max":8.0},
+             "plans":[{"stage":"visual","placements":[
+                {"device":"MLNeuralEngineComputeDevice","operations":235}]}],
+             "compute":{"encoder":"cpu","visual":"ane"},"pacing":"realtime"}
             """#
         let stats = try Runtime.decode(EngineStats.self, from: json)
         XCTAssertTrue(stats.ready)
@@ -117,6 +121,15 @@ final class DecodingTests: XCTestCase {
         XCTAssertEqual(stats.encoder.p50, 4.3)
         XCTAssertEqual(stats.total.max, 8)
         XCTAssertEqual(stats.visual.count, 120)
+        XCTAssertEqual(
+            stats.plans,
+            [
+                ComputePlan(
+                    stage: "visual",
+                    placements: [.init(device: "MLNeuralEngineComputeDevice", operations: 235)])
+            ])
+        XCTAssertEqual(stats.compute, ["encoder": "cpu", "visual": "ane"])
+        XCTAssertEqual(stats.pacing, "realtime")
 
         let encoded = try JSONEncoder().encode(stats)
         XCTAssertEqual(try JSONDecoder().decode(EngineStats.self, from: encoded), stats)
