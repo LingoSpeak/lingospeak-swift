@@ -116,11 +116,16 @@ public actor AvatarEngine {
     /// Adds audio to the reply being fed, or starts a reply with it. Returns at once.
     ///
     /// A reply ends when ``flushTail()`` is called, or when 0.6 s of its audio is silent; audio
-    /// after that starts the next reply. A reply keeps the rate of its first samples.
+    /// after that starts the next reply.
+    ///
+    /// A reply's rate is the rate of its first samples, and its frames carry its audio at that
+    /// rate. Audio fed to the same reply later at another rate is converted to it. A first rate
+    /// that is not a multiple of 25 Hz (so that 40 ms is not a whole number of samples) runs the
+    /// reply at 16 kHz.
     ///
     /// - Parameters:
     ///   - samples: Mono float32 samples, in any chunk size.
-    ///   - sampleRate: Their rate in hertz. The frames hand the audio back at this rate.
+    ///   - sampleRate: Their rate in hertz, from 8000 to 384000.
     public func feed(_ samples: [Float], sampleRate: Int = 16_000) {
         guard let handle, !samples.isEmpty else { return }
         guard let rate = UInt32(exactly: sampleRate), rate > 0 else {
