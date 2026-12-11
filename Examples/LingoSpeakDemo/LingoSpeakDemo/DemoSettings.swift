@@ -1,0 +1,147 @@
+import Foundation
+import Observation
+
+/// The choices of the settings sheet.
+///
+/// The voice, the stack and the persona are kept in the app's defaults. The API key is kept only
+/// in the keychain, and this model never holds it: it reads the key when a session or a download
+/// needs it and hands it straight to the SDK.
+@MainActor
+@Observable
+final class DemoSettings {
+    /// The voice stacks of the SDK.
+    enum Stack: String, CaseIterable, Identifiable, Sendable {
+        /// The default stack: the larger recognizer and language model.
+        case standard = "default"
+        /// The light stack: smaller and faster models.
+        case light
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .standard: return "Default"
+            case .light: return "Light"
+            }
+        }
+    }
+
+    /// Where the credential of a session comes from.
+    enum CredentialSource: Equatable, Sendable {
+        /// The `LINGOSPEAK_API_KEY` environment variable, which the runtime reads itself.
+        case environment
+        /// The key stored in the keychain.
+        case keychain
+        /// No credential: local packages work, metering and the library do not.
+        case none
+    }
+
+    static let defaultVoice = "af_heart"
+
+    /// The English voices of the speech model.
+    static let voices: [String] = [
+        "af_heart", "af_alloy", "af_aoede", "af_bella", "af_jessica", "af_kore", "af_nicole",
+        "af_nova", "af_river", "af_sarah", "af_sky", "am_adam", "am_echo", "am_eric", "am_fenrir",
+        "am_liam", "am_michael", "am_onyx", "am_puck", "am_santa", "bf_alice", "bf_emma",
+        "bf_isabella", "bf_lily", "bm_daniel", "bm_fable", "bm_george", "bm_lewis",
+    ]
+
+    var voice: String {
+        didSet { defaults.set(voice, forKey: Keys.voice) }
+    }
+
+    var stack: Stack {
+        didSet { defaults.set(stack.rawValue, forKey: Keys.stack) }
+    }
+
+    /// The persona the avatar plays. Empty means the SDK's default persona.
+    var persona: String {
+        didSet { defaults.set(persona, forKey: Keys.persona) }
+    }
+
+    /// Whether the keychain holds a key.
+    private(set) var hasStoredKey = false
+
+    /// The outcome of the last keychain change, for the settings sheet.
+    private(set) var keyMessage: String?
+
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let usesKeychain: Bool
+
+    /// - Parameter usesKeychain: `false` for scripted runs, which take the credential only from the
+    ///   environment and never touch the keychain.
+    init(defaults: UserDefaults = .standard, usesKeychain: Bool = true) {
+        self.defaults = defaults
+        self.usesKeychain = usesKeychain
+        let storedVoice = defaults.string(forKey: Keys.voice) ?? Self.defaultVoice
+        voice = Self.voices.contains(storedVoice) ? storedVoice : Self.defaultVoice
+        stack = defaults.string(forKey: Keys.stack).flatMap(Stack.init(rawValue:)) ?? .standard
+        persona = defaults.string(forKey: Keys.persona) ?? ""
+        hasStoredKey = usesKeychain && KeychainStore.hasKey()
+    }
+
+    /// The persona to pass to the SDK, or `nil` for its default.
+    var personaOrNil: String? {
+        let trimmed = persona.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// Where a session's credential comes from. The environment wins over the keychain.
+    var credentialSource: CredentialSource {
+        let environment = ProcessInfo.processInfo.environment["LINGOSPEAK_API_KEY"] ?? ""
+        if !environment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return .environment
+        }
+        return hasStoredKey ? .keychain : .none
+    }
+
+    /// The key stored in the keychain, read when it is needed. `nil` when there is none, when the
+    /// keychain is not used, or when it cannot be read (the reason is in ``keyMessage``).
+    func storedKey() -> String? {
+        guard usesKeychain else { return nil }
+        do {
+            return try KeychainStore.readKey()
+        } catch {
+            keyMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    /// Stores a key in the keychain. Surrounding spaces and line breaks are removed.
+    func storeKey(_ key: String) {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            keyMessage = "Enter a key first."
+            return
+        }
+        guard usesKeychain else {
+            keyMessage = "Scripted runs do not use the keychain."
+            return
+        }
+        do {
+            try KeychainStore.saveKey(trimmed)
+            hasStoredKey = true
+            keyMessage = "The key is stored in the keychain."
+        } catch {
+            keyMessage = error.localizedDescription
+        }
+    }
+
+    /// Removes the key from the keychain.
+    func removeKey() {
+        guard usesKeychain else { return }
+        do {
+            try KeychainStore.deleteKey()
+            hasStoredKey = false
+            keyMessage = "The key was removed from the keychain."
+        } catch {
+            keyMessage = error.localizedDescription
+        }
+    }
+
+    private enum Keys {
+        static let voice = "voice"
+        static let stack = "stack"
+        static let persona = "persona"
+    }
+}

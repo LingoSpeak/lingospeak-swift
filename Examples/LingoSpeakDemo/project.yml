@@ -1,0 +1,57 @@
+# The demo's Xcode project is generated from this file and is not committed.
+# Build output belongs outside the repository: pass -derivedDataPath to a cache folder.
+name: LingoSpeakDemo
+
+options:
+  bundleIdPrefix: ai.lingospeak
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+
+packages:
+  LingoSpeak:
+    path: ../..
+
+settings:
+  base:
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+    SWIFT_VERSION: "6.0"
+
+targets:
+  LingoSpeakDemo:
+    type: application
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: LingoSpeakDemo
+    dependencies:
+      - package: LingoSpeak
+        product: LingoSpeak
+      - package: LingoSpeak
+        product: LingoSpeakUI
+    settings:
+      base:
+        PRODUCT_NAME: LingoSpeakDemo
+        PRODUCT_BUNDLE_IDENTIFIER: ai.lingospeak.demo
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        INFOPLIST_FILE: LingoSpeakDemo/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: LingoSpeakDemo/LingoSpeakDemo.entitlements
+        # Ad-hoc signature: the app runs on this Mac without a developer account.
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        DEVELOPMENT_TEAM: ""
+        ENABLE_HARDENED_RUNTIME: NO
+        COMBINE_HIDPI_IMAGES: YES
+        ENABLE_PREVIEWS: NO
+
+schemes:
+  LingoSpeakDemo:
+    build:
+      targets:
+        LingoSpeakDemo: all
+    run:
+      config: Debug
+    archive:
+      config: Release
