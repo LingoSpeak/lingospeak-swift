@@ -113,7 +113,7 @@ public actor VoiceAgent {
                 stack: stack.rawValue,
                 persona: persona,
                 voice: voice,
-                modelsDir: modelsDirectory?.path(percentEncoded: false),
+                modelsRoot: modelsDirectory?.path(percentEncoded: false),
                 pauseMs: pauseMilliseconds,
                 endpointMs: endpointMilliseconds,
                 bargeInMs: bargeInMilliseconds,
@@ -431,7 +431,7 @@ private struct AgentConfigJSON: Encodable {
     var stack: String
     var persona: String
     var voice: String?
-    var modelsDir: String?
+    var modelsRoot: String?
     var pauseMs: Int?
     var endpointMs: Int?
     var bargeInMs: Int?
@@ -440,7 +440,7 @@ private struct AgentConfigJSON: Encodable {
 
     enum CodingKeys: String, CodingKey {
         case stack, persona, voice, language
-        case modelsDir = "models_dir"
+        case modelsRoot = "models_root"
         case pauseMs = "pause_ms"
         case endpointMs = "endpoint_ms"
         case bargeInMs = "barge_in_ms"

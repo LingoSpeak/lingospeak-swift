@@ -119,13 +119,13 @@ public actor AvatarEngine {
     /// after that starts the next reply.
     ///
     /// A reply's rate is the rate of its first samples, and its frames carry its audio at that
-    /// rate. Audio fed to the same reply later at another rate is converted to it. A first rate
-    /// that is not a multiple of 25 Hz (so that 40 ms is not a whole number of samples) runs the
-    /// reply at 16 kHz.
+    /// rate. Audio fed to the same reply later at another rate is converted to it.
     ///
     /// - Parameters:
     ///   - samples: Mono float32 samples, in any chunk size.
-    ///   - sampleRate: Their rate in hertz, from 8000 to 384000.
+    ///   - sampleRate: Their rate in hertz: a multiple of 25 (so that 40 ms is a whole number of
+    ///     samples) from 8000 to 384000, which every common rate is. Audio at another rate is
+    ///     refused, and the refusal is logged.
     public func feed(_ samples: [Float], sampleRate: Int = 16_000) {
         guard let handle, !samples.isEmpty else { return }
         guard let rate = UInt32(exactly: sampleRate), rate > 0 else {

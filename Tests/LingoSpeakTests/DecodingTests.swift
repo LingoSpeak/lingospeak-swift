@@ -145,7 +145,7 @@ final class DecodingTests: XCTestCase {
         XCTAssertEqual(object["stack"] as? String, "light")
         XCTAssertEqual(object["persona"] as? String, "Be brief.")
         XCTAssertEqual(object["voice"] as? String, "voice_1")
-        XCTAssertEqual(object["models_dir"] as? String, "/tmp/models")
+        XCTAssertEqual(object["models_root"] as? String, "/tmp/models")
         XCTAssertEqual(object["pause_ms"] as? Int, 250)
         XCTAssertEqual(object["endpoint_ms"] as? Int, 500)
         XCTAssertEqual(object["barge_in_ms"] as? Int, 300)
