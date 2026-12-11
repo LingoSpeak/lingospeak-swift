@@ -10,7 +10,8 @@ her lips in sync with her voice.
 - **`LingoSpeakUI`**: `AvatarView`, a SwiftUI view that draws an engine's frames into a Core
   Animation layer.
 
-The package wraps the LingoSpeak runtime's C library, `LingoSpeakCore.xcframework`.
+The package wraps the LingoSpeak runtime's C library, `LingoSpeakCore.xcframework`: one static
+library (arm64 and x86_64) with its header and module map.
 
 ## Requirements
 
@@ -32,6 +33,12 @@ resolve the package:
 scripts/bootstrap.sh      # builds Frameworks/LingoSpeakCore.xcframework from the runtime
 swift package resolve
 ```
+
+`scripts/bootstrap.sh` runs the runtime's `scripts/build-xcframework.sh`, from any directory, and
+prints where the binary is and its size (about 350 MB, most of it the on-device voice models'
+inference code). The first build compiles the runtime in release mode and takes a while; later ones
+reuse the runtime's build. The system frameworks and libraries the binary needs are already in
+`Package.swift`; the build also lists them in `Frameworks/link-flags.txt`.
 
 Then depend on it from your app:
 
@@ -87,9 +94,24 @@ await engine.flushTail()
 An app that uses the microphone needs `NSMicrophoneUsageDescription` in its Info.plist and, when
 sandboxed, the `com.apple.security.device.audio-input` entitlement.
 
-The documentation is the package's DocC catalog: in Xcode, Product > Build Documentation. The
-article "Getting Started" covers the credential, opening Maria, the frames and their audio, the
-voice agent and the demo.
+## How the lips stay in sync
+
+Every frame carries the 40 ms of audio it shows. When a `VoiceAgent` speaks through an engine, the
+agent's audio player is the avatar's clock: each reply frame's audio is scheduled at an exact time
+on the player's timeline, a little ahead, and the frame is handed to the view when the player is
+heard reaching that time. The picture and the sound come from one timeline, so they cannot drift;
+the tests measure a frame within a few milliseconds of its sound. An app that plays the audio
+itself shows each frame and plays its `audio` together.
+
+## Documentation
+
+The package's DocC catalog documents every public symbol, with the article "Getting Started"
+(install, the credential, opening Maria, frames and their audio, the voice agent with the
+microphone, and the demo). Build it in Xcode with Product > Build Documentation, or:
+
+```sh
+xcodebuild docbuild -scheme LingoSpeak -destination 'platform=macOS'
+```
 
 ## Demo
 
@@ -114,9 +136,11 @@ swift test
 No test uses the microphone. Tests whose inputs are not installed on the machine are skipped:
 Maria's package (`~/Library/Application Support/LingoSpeak/packages/maria.lsavatar` and the
 shared encoder beside it), the recorded sentence the voice agent test answers, and the default voice
-models. The engine tests fall back to a generated tone when the recording is missing.
+models. The engine tests fall back to a generated tone when the recording is missing. The tests that
+check the lips against the sound play a few seconds of speech through the speakers.
 
 ## Status
 
-Version 0.1.0, macOS only. The binary is built from the runtime checkout; iOS slices are not built
-yet.
+Version 0.1.0, macOS only. The binary is built from the runtime checkout rather than downloaded;
+releases will carry it as a URL with a checksum. iOS 17 is declared, but the binary has no iOS slices
+yet, so iOS builds do not link.
