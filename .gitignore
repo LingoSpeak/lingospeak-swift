@@ -1,0 +1,48 @@
+# The runtime binary, built by scripts/bootstrap.sh
+Frameworks/
+*.xcframework/
+
+# SwiftPM and Xcode
+.build/
+.swiftpm/
+DerivedData/
+# The demo's project is generated from its project.yml
+*.xcodeproj
+*.xcworkspace
+xcuserdata/
+.DS_Store
+
+# Audio and video never go in git
+*.wav
+*.wave
+*.mp3
+*.m4a
+*.aac
+*.aif
+*.aiff
+*.caf
+*.flac
+*.ogg
+*.opus
+*.pcm
+*.f32
+*.mp4
+*.m4v
+*.mov
+*.mkv
+*.webm
+*.avi
+
+# Models and avatar packages never go in git
+*.onnx
+*.gguf
+*.ggml
+*.bin
+*.safetensors
+*.pt
+*.pth
+*.mlmodel
+*.mlpackage/
+*.mlmodelc/
+*.lsavatar
+*.lsres
