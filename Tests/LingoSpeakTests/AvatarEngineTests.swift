@@ -45,6 +45,52 @@ final class AvatarEngineTests: XCTestCase {
         }
     }
 
+    /// With a player as the clock, each frame comes when the player is heard reaching its sound,
+    /// and the frames' sound is scheduled back to back. This plays two seconds of speech.
+    func testThePlayerClockKeepsPicturesWithTheirSound() async throws {
+        let engine = try await Fixtures.openMaria(pacing: .realtime)
+        let output = try AudioIO(microphone: false)
+        try output.start()
+        output.measurePlayback()
+        await engine.attachOutput(output)
+        let samples = try Fixtures.speechSamples(rate: 24_000)
+        let recorder = Fixtures.recordReply(await engine.frames(), output: output)
+        await engine.feed(Array(samples.prefix(48_000)), sampleRate: 24_000)
+        await engine.flushTail()
+        let shown = await recorder.value
+        let stats = await engine.stats
+        // Let the last buffers play out, so that the player reports them.
+        try await Task.sleep(for: .milliseconds(300))
+        let modelErrors = output.playbackModelErrors()
+        await engine.detachOutput(output)
+        output.stop()
+        await engine.shutdown()
+
+        XCTAssertEqual(shown.count, 50, "reply frames: \(shown.count); stats: \(stats)")
+        XCTAssertEqual(stats.framesSkipped, 0)
+        for (index, frame) in shown.enumerated() {
+            XCTAssertEqual(frame.rate, 24_000)
+            XCTAssertEqual(frame.samples, 960)
+            XCTAssertEqual(frame.audioTime, Double(index) * 0.04, accuracy: 1e-9)
+        }
+        // Back to back on the player's timeline: no gap and no overlap between the frames' sound.
+        let starts = shown.compactMap(\.playoutSample)
+        for (previous, next) in zip(starts, starts.dropFirst()) {
+            XCTAssertEqual(next - previous, 960, accuracy: 0.5)
+        }
+        Fixtures.checkSync(shown, label: "engine, 24 kHz speech", latency: output.presentationLatency)
+        // The clock against the player's own report of each buffer played back: the clock may
+        // run ahead of the sound by no more than a few milliseconds.
+        XCTAssertGreaterThan(modelErrors.count, 40)
+        let sorted = modelErrors.sorted()
+        let median = sorted.isEmpty ? 0 : sorted[sorted.count / 2]
+        print(
+            String(
+                format: "SYNC clock check: %d buffers, heard clock less played-back end: median %.2f ms, min %.2f ms, max %.2f ms",
+                sorted.count, median * 1000, (sorted.first ?? 0) * 1000, (sorted.last ?? 0) * 1000))
+        XCTAssertLessThan(abs(median), 0.015, "the clock is \(median * 1000) ms off the sound")
+    }
+
     /// Idle frames come while no reply plays, at 25 a second, with 40 ms of silence.
     func testIdleFramesComeWithoutAudio() async throws {
         let engine = try await Fixtures.openMaria(pacing: .realtime)

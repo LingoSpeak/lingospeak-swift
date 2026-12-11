@@ -32,6 +32,9 @@ public struct AvatarFrame: @unchecked Sendable {
     /// Seconds into the reply at which this frame's audio starts: 0 on a reply's first frame.
     /// `nil` on idle frames and on the closing frame of an interrupted reply.
     public let audioTime: TimeInterval?
+    /// Where this frame's audio plays on the voice agent's player, when the player paces the
+    /// frames; `nil` otherwise.
+    let playoutTime: PlayoutTime?
 
     /// Whether this frame belongs to no reply: the avatar idling, or the closing frame of an
     /// interrupted reply.
@@ -53,7 +56,7 @@ public struct AvatarFrame: @unchecked Sendable {
 
     init(
         index: Int, pixelBuffer: CVPixelBuffer, audio: AVAudioPCMBuffer, audioRate: Double,
-        isSpeech: Bool, endsReply: Bool, audioTime: TimeInterval?
+        isSpeech: Bool, endsReply: Bool, audioTime: TimeInterval?, playoutTime: PlayoutTime? = nil
     ) {
         self.index = index
         self.pixelBuffer = pixelBuffer
@@ -62,5 +65,14 @@ public struct AvatarFrame: @unchecked Sendable {
         self.isSpeech = isSpeech
         self.endsReply = endsReply
         self.audioTime = audioTime
+        self.playoutTime = playoutTime
+    }
+
+    /// The same frame, with its audio placed at `sample` on a player's timeline.
+    func playing(at sample: Double, rate: Double) -> AvatarFrame {
+        AvatarFrame(
+            index: index, pixelBuffer: pixelBuffer, audio: audio, audioRate: audioRate,
+            isSpeech: isSpeech, endsReply: endsReply, audioTime: audioTime,
+            playoutTime: PlayoutTime(sample: sample, rate: rate))
     }
 }

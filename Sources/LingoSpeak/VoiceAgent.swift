@@ -7,9 +7,10 @@ import LingoSpeakCore
 ///
 /// The agent listens for the user's turn, transcribes it, writes a reply with a local language
 /// model, and speaks it. The reply's speech is fed to the ``AvatarEngine``, so it appears on the
-/// engine's frames, and the agent plays each frame's audio as the frame is handed out: the face and
-/// the voice stay together. When the user speaks over a reply for long enough, the reply stops at
-/// once (barge-in).
+/// engine's frames, and the agent's audio player becomes the engine's clock: each frame's audio is
+/// scheduled at an exact time on the player's timeline, and the frame is handed out when the
+/// player is heard reaching that time, so the face and the voice come from one timeline. When the
+/// user speaks over a reply for long enough, the reply stops at once (barge-in).
 ///
 /// ```swift
 /// let engine = try await AvatarEngine.open(maria)
@@ -36,7 +37,7 @@ import LingoSpeakCore
 ///
 /// The voice models must be installed under `~/Library/Application Support/LingoSpeak/models`, or
 /// in ``Config/modelsDirectory``. ``start(input:)`` loads them, which takes a few seconds; the
-/// avatar's frames pause while it does.
+/// avatar keeps idling meanwhile.
 public actor VoiceAgent {
     /// Which set of voice models the agent uses.
     public enum Stack: String, Sendable, Equatable {
@@ -201,26 +202,23 @@ public actor VoiceAgent {
         }
         let audio = try AudioIO(microphone: input == .microphone)
         let configJSON = try config.json()
-        // The frames whose audio the agent plays. Subscribing before the agent exists leaves no
-        // suspension point between creating the agent and starting its tasks, so a stop() that
-        // comes during the start cannot interleave with them.
-        let frames = await avatar.frames()
-        let transfer = try await avatar.makeAgent(configJSON: configJSON)
+        // The player becomes the clock of the avatar's frames. Until it plays, the avatar idles.
+        await avatar.attachOutput(audio)
+        let transfer: OwnedHandle
+        do {
+            transfer = try await createAgent(configJSON)
+        } catch {
+            await avatar.detachOutput(audio)
+            throw error
+        }
         if stopRequested || Task.isCancelled {
             ls_agent_close(transfer.pointer)
+            await avatar.detachOutput(audio)
             throw CancellationError()
         }
+        // From here to the end there is no suspension point, so a stop() cannot interleave.
         owned = transfer
         self.audio = audio
-
-        // The sound of the replies: each frame's audio is scheduled as the frame is handed out,
-        // so the face and the voice start together.
-        tasks.append(
-            Task.detached(priority: .high) {
-                for await frame in frames where !frame.isIdle {
-                    audio.play(frame.audio)
-                }
-            })
         tasks.append(eventLoop())
         switch input {
         case .microphone:
@@ -244,8 +242,9 @@ public actor VoiceAgent {
         tasks.removeAll()
         microphone?.finish()
         microphone = nil
+        let audio = self.audio
+        self.audio = nil
         audio?.stop()
-        audio = nil
         if let handle {
             _ = pollEvents()
             ls_agent_close(handle)
@@ -253,6 +252,9 @@ public actor VoiceAgent {
         }
         for continuation in subscribers.values { continuation.finish() }
         subscribers.removeAll()
+        if let audio {
+            await avatar.detachOutput(audio)
+        }
     }
 
     /// Stops the reply that is being spoken, as a barge-in would: the sound stops at once and the
@@ -282,8 +284,36 @@ public actor VoiceAgent {
 
     // MARK: - Running
 
+    /// The player that paces the avatar while the agent runs. For tests, which measure how close
+    /// the pictures are to their sound.
+    var playoutOutput: AudioIO? { audio }
+
     private func removeSubscriber(_ id: UUID) {
         subscribers[id] = nil
+    }
+
+    /// Creates the runtime's agent on the avatar's engine. The engine's handle is lent off the
+    /// engine's actor for the call: the runtime only takes a reference to the engine before it
+    /// loads the models, so the avatar keeps moving, and the engine stays open until the handle
+    /// is handed back.
+    private func createAgent(_ configJSON: String) async throws -> OwnedHandle {
+        let engine = try await avatar.lendHandle()
+        let made: Result<OwnedHandle, any Error>
+        do {
+            made = .success(
+                try await Runtime.runBlocking {
+                    var agent: OpaquePointer?
+                    try Runtime.check(ls_agent_create(configJSON, engine.pointer, &agent))
+                    guard let agent else {
+                        throw LingoSpeakError.internalFailure("the runtime made no agent")
+                    }
+                    return OwnedHandle(pointer: agent)
+                })
+        } catch {
+            made = .failure(error)
+        }
+        await avatar.returnHandle()
+        return try made.get()
     }
 
     /// Polls the runtime's events every 20 ms while the agent runs.

@@ -27,15 +27,25 @@ import LingoSpeakCore
 ///
 /// Every call on the engine's C handle runs on the actor, so no two of them overlap. The actor runs
 /// on its own serial dispatch queue rather than Swift's cooperative pool, because closing the engine
-/// and creating an agent block.
+/// blocks. The one exception is a voice agent's creation, which takes the handle off the actor for
+/// the few seconds its models load (the runtime only takes a reference to the engine there), so
+/// that the avatar keeps moving meanwhile; the engine is not closed until it is handed back.
 ///
 /// ## The frame pump
 ///
-/// While at least one stream from ``frames()`` or ``events()`` is alive, a pump runs. With
-/// ``Pacing/realtime`` it ticks 25 times a second. While a reply plays, each tick pulls the reply's
-/// next frame at the playout clock: the seconds since the reply's first frame was shown, counted in
-/// frames handed out, so the clock waits when a frame is not drawn yet instead of skipping it and
-/// losing its audio. When no reply plays, each tick hands out an idle frame. With
+/// While a stream from ``frames()`` or ``events()`` is alive, or a voice agent is speaking through
+/// the engine, a pump runs.
+///
+/// With a voice agent, the agent's audio player is the clock. The pump pulls each reply frame a
+/// little ahead of the player, schedules the frame's audio at an exact time on the player's
+/// timeline, and hands the frame out when the player is heard reaching that time, so the picture
+/// and the sound come from one timeline. A frame drawn late moves the rest of the reply later on
+/// the timeline rather than being skipped, so no audio is lost.
+///
+/// Otherwise, with ``Pacing/realtime``, the pump ticks 25 times a second. While a reply plays, each
+/// tick pulls the reply's next frame at the playout clock: the seconds since the reply's first frame
+/// was shown, counted in frames handed out, so the clock waits when a frame is not drawn yet instead
+/// of skipping it and losing its audio. When no reply plays, each tick hands out an idle frame. With
 /// ``Pacing/unpaced`` the pump hands out every frame as soon as it is drawn.
 public actor AvatarEngine {
     /// The package the engine draws.
@@ -45,12 +55,18 @@ public actor AvatarEngine {
 
     private let queue: DispatchSerialQueue
     private var owned: OwnedHandle?
-    private var handle: OpaquePointer? { owned?.pointer }
+    /// The handle for calls on the actor; `nil` once the engine is shut down, even while a lent
+    /// handle keeps it from being closed.
+    private var handle: OpaquePointer? { closePending ? nil : owned?.pointer }
     private let copier = FrameCopier()
     private var frameSubscribers: [UUID: AsyncStream<AvatarFrame>.Continuation] = [:]
     private var eventSubscribers: [UUID: AsyncStream<EngineEvent>.Continuation] = [:]
     private var pump: Task<Void, Never>?
     private var playout = Playout()
+    private var output: (any PlayoutOutput)?
+    private var driven = DrivenPlayout()
+    private var leases = 0
+    private var closePending = false
     private var finalStats: EngineStats?
     private var loggedFailures: Set<String> = []
 
@@ -58,6 +74,14 @@ public actor AvatarEngine {
     static let stallLimit: Duration = .milliseconds(500)
     /// Frames a stream keeps for a subscriber that falls behind, in real time: one second.
     static let frameBufferLimit = 25
+    /// With a player as the clock: the least time between scheduling audio and the player
+    /// reaching it, which covers the device's render-ahead and the pump's own delays.
+    static let leadSeconds = 0.06
+    /// With a player as the clock: how far ahead of the player the frames' audio is kept
+    /// scheduled. The pictures wait for the player, so this adds no offset between them.
+    static let aheadSeconds = 0.16
+    /// With a player as the clock: how often the pump looks at it.
+    static let drivenTick: Duration = .milliseconds(5)
 
     /// The serial executor of the actor: its own dispatch queue.
     public nonisolated var unownedExecutor: UnownedSerialExecutor {
@@ -220,6 +244,13 @@ public actor AvatarEngine {
         for continuation in eventSubscribers.values { continuation.finish() }
         frameSubscribers.removeAll()
         eventSubscribers.removeAll()
+        output = nil
+        driven = DrivenPlayout()
+        if leases > 0 {
+            // A voice agent is being created with the handle: it is closed when handed back.
+            closePending = true
+            return
+        }
         ls_engine_close(handle)
         owned = nil
     }
@@ -231,19 +262,44 @@ public actor AvatarEngine {
         ls_shutdown()
     }
 
-    /// Creates the runtime's agent on this engine, so that the agent's replies are drawn on its
-    /// frames. The engine's handle is used here, on the actor, so the call cannot overlap another
-    /// call on the engine; it blocks the actor while the agent loads its models.
-    func makeAgent(configJSON: String) throws -> OwnedHandle {
-        guard let handle else {
+    /// Lends the engine's handle for a voice agent's creation, which runs off the actor while the
+    /// agent's models load. The runtime only takes a reference to the engine there, so the pump
+    /// keeps going. Until ``returnHandle()``, the engine is not closed: a shutdown meanwhile
+    /// closes it when the handle comes back.
+    func lendHandle() throws -> OwnedHandle {
+        guard let owned, !closePending else {
             throw LingoSpeakError.invalidArgument("the avatar engine is shut down")
         }
-        var agent: OpaquePointer?
-        try Runtime.check(ls_agent_create(configJSON, handle, &agent))
-        guard let agent else {
-            throw LingoSpeakError.internalFailure("the runtime made no agent")
+        leases += 1
+        return owned
+    }
+
+    /// Takes back a handle from ``lendHandle()``, and closes the engine if it was shut down
+    /// meanwhile.
+    func returnHandle() {
+        leases = max(0, leases - 1)
+        if leases == 0, closePending, let owned {
+            ls_engine_close(owned.pointer)
+            self.owned = nil
+            closePending = false
         }
-        return OwnedHandle(pointer: agent)
+    }
+
+    /// Makes a player the clock of the frames: the pump schedules each reply frame's audio on it,
+    /// and hands the frame out when the player is heard reaching it.
+    func attachOutput(_ output: any PlayoutOutput) {
+        guard handle != nil else { return }
+        self.output = output
+        driven = DrivenPlayout()
+        startPump()
+    }
+
+    /// Stops using `output` as the clock. Pictures that waited for it are dropped.
+    func detachOutput(_ output: any PlayoutOutput) {
+        guard let current = self.output, current === output else { return }
+        self.output = nil
+        driven = DrivenPlayout()
+        playout = Playout()
     }
 
     // MARK: - The pump
@@ -258,13 +314,11 @@ public actor AvatarEngine {
 
     private func startPump() {
         guard pump == nil, handle != nil else { return }
-        let interval: Duration =
-            options.pacing == .realtime ? .milliseconds(40) : .milliseconds(5)
         pump = Task.detached(priority: .high) { [weak self] in
             let clock = ContinuousClock()
             var deadline = clock.now
             while !Task.isCancelled {
-                guard let self, await self.pumpStep() else { return }
+                guard let self, let interval = await self.pumpStep() else { return }
                 deadline += interval
                 let now = clock.now
                 if deadline < now - .milliseconds(200) {
@@ -279,22 +333,140 @@ public actor AvatarEngine {
         }
     }
 
-    /// One tick: hands out the frame that is due and the events. Returns false when the pump
-    /// should stop, because the engine is closed or nobody listens.
-    private func pumpStep() -> Bool {
-        guard let handle, !(frameSubscribers.isEmpty && eventSubscribers.isEmpty) else {
+    /// One tick: hands out the frames that are due and the events. Returns the time until the
+    /// next tick, or `nil` when the pump should stop because the engine is closed or nobody listens.
+    private func pumpStep() -> Duration? {
+        let listening = !(frameSubscribers.isEmpty && eventSubscribers.isEmpty)
+        guard let handle, listening || output != nil else {
             pump = nil
-            return false
+            return nil
         }
         let now = ContinuousClock.now
-        if !frameSubscribers.isEmpty {
+        let interval: Duration
+        if let output {
+            drivenStep(handle, output: output, now: now)
+            interval = Self.drivenTick
+        } else if frameSubscribers.isEmpty {
+            interval = .milliseconds(40)
+        } else {
             switch options.pacing {
-            case .realtime: realtimeStep(handle, now: now)
-            case .unpaced: unpacedStep(handle, now: now)
+            case .realtime:
+                realtimeStep(handle, now: now)
+                interval = .milliseconds(40)
+            case .unpaced:
+                unpacedStep(handle, now: now)
+                interval = .milliseconds(5)
             }
         }
         drainEvents(handle)
-        return true
+        return interval
+    }
+
+    /// One tick with a player as the clock.
+    ///
+    /// Pictures whose audio the player is heard reaching are handed out. Then reply frames are
+    /// pulled while their audio starts within ``aheadSeconds`` of the player, and each frame's
+    /// audio is scheduled at its place on the timeline: the reply's start (no earlier than
+    /// ``leadSeconds`` from now, and after the audio already scheduled) plus the frame's audio
+    /// time. The engine is asked for the reply's next frame only, so it never skips one; a frame
+    /// drawn late moves the rest of the reply later instead.
+    private func drivenStep(
+        _ handle: OpaquePointer, output: any PlayoutOutput, now: ContinuousClock.Instant
+    ) {
+        guard var reading = output.reading() else {
+            // The player is not playing yet: the avatar idles.
+            idleIfDue(handle, now: now)
+            return
+        }
+        if reading.generation != driven.generation {
+            driven.reset(for: reading)
+        }
+        // The pictures whose sound is being heard, from half a tick before, so that they come
+        // as close to their sound as the ticks allow.
+        let showUntil = reading.heard + Self.drivenTick.seconds / 2 * reading.rate
+        while let first = driven.pending.first, let time = first.playoutTime,
+            showUntil >= time.sample
+        {
+            driven.pending.removeFirst()
+            publish(first)
+        }
+        // The frames whose sound must be scheduled now.
+        var pulled = 0
+        while pulled < 16 {
+            if driven.replyActive, !driven.needsAnchor,
+                driven.anchor + driven.nextTime * driven.rate
+                    > reading.output + Self.aheadSeconds * reading.rate
+            {
+                break
+            }
+            let played = driven.replyActive ? driven.nextTime + 0.02 : 0
+            guard case .frame(let frame) = pull(handle, played: played) else { break }
+            pulled += 1
+            guard let audioTime = frame.audioTime else {
+                // The closing frame of an interrupted reply: the reply's sound and the pictures
+                // waiting for it are dropped, and the avatar comes to rest now.
+                output.flush()
+                driven.pending.removeAll()
+                driven.replyActive = false
+                publish(frame)
+                guard let fresh = output.reading() else { return }
+                reading = fresh
+                driven.reset(for: fresh)
+                continue
+            }
+            if !driven.replyActive || driven.needsAnchor || audioTime == 0 {
+                guard let fresh = output.prepare(rate: frame.audioRate) else {
+                    publish(frame)
+                    continue
+                }
+                if fresh.generation != driven.generation {
+                    driven.reset(for: fresh)
+                }
+                reading = fresh
+                let start = max(
+                    reading.output + Self.leadSeconds * reading.rate, driven.scheduledThrough)
+                driven.anchor = start - audioTime * reading.rate
+                driven.rate = reading.rate
+                driven.replyActive = true
+                driven.needsAnchor = false
+            }
+            var start = driven.anchor + audioTime * driven.rate
+            let earliest = reading.output + Self.leadSeconds * driven.rate
+            if start < earliest {
+                // The frame was drawn after its sound was due: the rest of the reply moves later,
+                // with a moment of silence, rather than losing this frame's sound.
+                driven.anchor += earliest - start
+                start = earliest
+            }
+            output.schedule(frame.audio, at: start)
+            driven.scheduledThrough = start + Double(frame.audio.frameLength)
+            driven.nextTime = audioTime + 0.04
+            driven.pending.append(frame.playing(at: start, rate: driven.rate))
+            if frame.endsReply {
+                driven.replyActive = false
+            }
+        }
+        // Idle frames while nothing of a reply is to be shown, and during a long stall.
+        if !driven.pending.isEmpty {
+            driven.stalledSince = nil
+        } else if driven.replyActive {
+            let since = driven.stalledSince ?? now
+            driven.stalledSince = since
+            if now - since >= Self.stallLimit {
+                idleIfDue(handle, now: now)
+            }
+        } else if reading.heard >= driven.scheduledThrough {
+            idleIfDue(handle, now: now)
+        }
+    }
+
+    /// Hands out an idle frame when 40 ms have passed since the last one.
+    private func idleIfDue(_ handle: OpaquePointer, now: ContinuousClock.Instant) {
+        if let last = driven.lastIdle, now - last < .milliseconds(40) {
+            return
+        }
+        driven.lastIdle = now
+        publishIdle(handle)
     }
 
     private func realtimeStep(_ handle: OpaquePointer, now: ContinuousClock.Instant) {
@@ -423,6 +595,13 @@ public actor AvatarEngine {
         let key = "\(call): \(error)"
         guard loggedFailures.insert(key).inserted else { return }
         Log.engine.error("\(call, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+    }
+}
+
+extension Duration {
+    /// The duration in seconds.
+    var seconds: Double {
+        Double(components.seconds) + Double(components.attoseconds) / 1e18
     }
 }
 

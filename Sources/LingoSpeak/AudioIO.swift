@@ -1,30 +1,37 @@
 import AVFoundation
 import Foundation
 
-/// The voice agent's sound: a player for the reply audio that the avatar's frames carry, and, for a
-/// microphone input, the echo-cancelled microphone on the same audio engine.
+/// The voice agent's sound: the player that plays the reply audio the avatar's frames carry, and,
+/// for a microphone input, the echo-cancelled microphone on the same audio engine.
 ///
 /// The player and the microphone share one `AVAudioEngine`, because the voice-processing input
 /// removes from the microphone what that engine plays. That is what lets the user interrupt the
 /// avatar without the avatar's own voice interrupting it.
 ///
+/// The player is the clock of the avatar: as a ``PlayoutOutput``, it tells the engine where its
+/// timeline is, and the engine schedules each frame's audio at an exact sample of that timeline
+/// and shows the frame when the player is heard reaching it. The player runs at the rate of the
+/// reply's audio (24 kHz for the agent's speech) and the mixer converts it for the device, so the
+/// frames' buffers are played as they are, back to back.
+///
 /// Every method may be called from any thread; a lock keeps them in turn.
-final class AudioIO: @unchecked Sendable {
-    /// Silence played first whenever the player has run dry, so that frames handed out a little
-    /// late still find sound playing: one frame, 40 ms.
-    static let leadSeconds = 0.04
+final class AudioIO: PlayoutOutput, @unchecked Sendable {
+    /// The rate the player starts at: the agent's speech.
+    static let speechRate = 24_000.0
 
     private let lock = NSLock()
     private let engine = AVAudioEngine()
     private let player = AVAudioPlayerNode()
-    private let outputFormat: AVAudioFormat
-    private let lead: AVAudioPCMBuffer
     private let usesMicrophone: Bool
-    private var converter: AVAudioConverter?
-    private var queuedUntil: UInt64 = 0
+    private var format: AVAudioFormat
+    private var generation = 0
+    private var latency: TimeInterval = 0
     private var tapInstalled = false
     private var running = false
     private var observer: (any NSObjectProtocol)?
+    private var measuring = false
+    private var modelErrors: [Double] = []
+    private let measureQueue = DispatchQueue(label: "ai.lingospeak.audio.measure")
 
     /// Builds the audio graph.
     ///
@@ -60,27 +67,25 @@ final class AudioIO: @unchecked Sendable {
                 AVAudioVoiceProcessingOtherAudioDuckingConfiguration(
                     enableAdvancedDucking: false, duckingLevel: .min)
         }
-        let mixerRate = engine.mainMixerNode.outputFormat(forBus: 0).sampleRate
-        guard
-            let format = AVAudioFormat(
-                standardFormatWithSampleRate: mixerRate > 0 ? mixerRate : 48_000, channels: 1),
-            let lead = AVAudioPCMBuffer(
-                pcmFormat: format,
-                frameCapacity: AVAudioFrameCount(format.sampleRate * Self.leadSeconds)),
-            let leadChannel = lead.floatChannelData?[0]
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: Self.speechRate, channels: 1)
         else {
             throw LingoSpeakError.internalFailure("the audio output could not be set up")
         }
-        lead.frameLength = lead.frameCapacity
-        leadChannel.update(repeating: 0, count: Int(lead.frameLength))
-        outputFormat = format
-        self.lead = lead
+        self.format = format
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: format)
     }
 
     deinit {
         if let observer { NotificationCenter.default.removeObserver(observer) }
+    }
+
+    /// The latency from the player to the listener, in seconds, once the engine runs: the
+    /// processing after the player in the engine and the device's presentation latency.
+    var presentationLatency: TimeInterval {
+        lock.lock()
+        defer { lock.unlock() }
+        return latency
     }
 
     /// Captures the microphone. `deliver` is called on an audio thread with a copy of each
@@ -112,6 +117,7 @@ final class AudioIO: @unchecked Sendable {
                 "the audio engine could not start: \(error.localizedDescription)")
         }
         player.play()
+        latency = player.outputPresentationLatency
         running = true
         observer = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
@@ -120,31 +126,86 @@ final class AudioIO: @unchecked Sendable {
         }
     }
 
-    /// Plays a frame's audio after what is already queued.
-    ///
-    /// When the player has run dry (a reply starts, or the frames paused), ``leadSeconds`` of
-    /// silence goes first, so that the next frames find sound still playing. Audio at another rate
-    /// than the output's is converted; a buffer that cannot be converted is dropped, never thrown.
-    func play(_ audio: AVAudioPCMBuffer) {
+    func reading() -> PlayoutReading? {
         lock.lock()
         defer { lock.unlock() }
-        guard running, audio.frameLength > 0, let converted = convert(audio) else { return }
-        let now = DispatchTime.now().uptimeNanoseconds
-        if queuedUntil <= now {
-            player.scheduleBuffer(lead, completionHandler: nil)
-            queuedUntil = now + nanoseconds(lead)
-        }
-        player.scheduleBuffer(converted, completionHandler: nil)
-        queuedUntil += nanoseconds(converted)
+        return currentReading()
     }
 
-    /// Stops the sound at once and drops everything queued. Used for interruptions.
+    func prepare(rate: Double) -> PlayoutReading? {
+        lock.lock()
+        defer { lock.unlock() }
+        if rate != format.sampleRate,
+            let newFormat = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)
+        {
+            // Buffers must be at the player's rate; between replies of different rates the player
+            // is connected again at the new one, and its timeline starts over.
+            player.stop()
+            engine.disconnectNodeOutput(player)
+            engine.connect(player, to: engine.mainMixerNode, format: newFormat)
+            format = newFormat
+            generation += 1
+            if running, engine.isRunning {
+                player.play()
+            }
+        }
+        return currentReading()
+    }
+
+    func schedule(_ audio: AVAudioPCMBuffer, at sample: Double) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard running, audio.frameLength > 0, audio.format.channelCount == 1,
+            audio.format.sampleRate == format.sampleRate
+        else { return }
+        let when = AVAudioTime(
+            sampleTime: AVAudioFramePosition(sample.rounded()), atRate: format.sampleRate)
+        guard measuring else {
+            player.scheduleBuffer(audio, at: when, options: [], completionHandler: nil)
+            return
+        }
+        let end = sample.rounded() + Double(audio.frameLength)
+        player.scheduleBuffer(
+            audio, at: when, options: [], completionCallbackType: .dataPlayedBack
+        ) { [weak self] _ in
+            // Off the player's thread, which must not wait for this object's lock.
+            guard let self else { return }
+            self.measureQueue.async { [weak self] in self?.notePlayedBack(end: end) }
+        }
+    }
+
+    /// Starts checking the clock against the player: for every buffer scheduled from now on, the
+    /// heard position that ``reading()`` gives when the buffer has finished playing is compared
+    /// with the buffer's end. For tests.
+    func measurePlayback() {
+        lock.lock()
+        defer { lock.unlock() }
+        measuring = true
+        modelErrors.removeAll()
+    }
+
+    /// The comparisons since ``measurePlayback()``: the clock's heard position less the buffer's
+    /// end, in seconds, when the player reported each buffer played back. Positive means the
+    /// clock ran ahead of the sound, by at most this much (the report itself comes a little late).
+    func playbackModelErrors() -> [Double] {
+        lock.lock()
+        defer { lock.unlock() }
+        return modelErrors
+    }
+
+    private func notePlayedBack(end: Double) {
+        guard let reading = reading() else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        modelErrors.append((reading.heard - end) / reading.rate)
+    }
+
+    /// Stops the sound at once and drops everything scheduled. Used for interruptions.
     func flush() {
         lock.lock()
         defer { lock.unlock() }
         player.stop()
-        converter?.reset()
-        queuedUntil = 0
+        generation += 1
         if running, engine.isRunning {
             player.play()
         }
@@ -165,10 +226,28 @@ final class AudioIO: @unchecked Sendable {
         player.stop()
         engine.stop()
         running = false
-        queuedUntil = 0
+        generation += 1
         #if os(iOS)
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            try? AVAudioSession.sharedInstance().setActive(
+                false, options: .notifyOthersOnDeactivation)
         #endif
+    }
+
+    /// Where the player is: the sample of its timeline leaving the player now, from the last
+    /// render and the time since, and the sample being heard, which is behind it by the latency
+    /// after the player. Called with the lock held.
+    private func currentReading() -> PlayoutReading? {
+        guard running, player.isPlaying, let nodeTime = player.lastRenderTime,
+            nodeTime.isHostTimeValid, nodeTime.isSampleTimeValid,
+            let playerTime = player.playerTime(forNodeTime: nodeTime), playerTime.isSampleTimeValid
+        else { return nil }
+        let rate = playerTime.sampleRate
+        let since =
+            AVAudioTime.seconds(forHostTime: mach_absolute_time())
+            - AVAudioTime.seconds(forHostTime: nodeTime.hostTime)
+        let output = Double(playerTime.sampleTime) + since * rate
+        return PlayoutReading(
+            output: output, heard: output - latency * rate, rate: rate, generation: generation)
     }
 
     private func restart() {
@@ -178,70 +257,13 @@ final class AudioIO: @unchecked Sendable {
         engine.prepare()
         do {
             try engine.start()
+            player.stop()
             player.play()
-            queuedUntil = 0
+            latency = player.outputPresentationLatency
+            generation += 1
         } catch {
             Log.audio.error(
                 "the audio engine did not restart: \(error.localizedDescription, privacy: .public)")
         }
-    }
-
-    private func nanoseconds(_ buffer: AVAudioPCMBuffer) -> UInt64 {
-        UInt64(Double(buffer.frameLength) / buffer.format.sampleRate * 1_000_000_000)
-    }
-
-    /// The buffer in the output format. A converter is kept across buffers of the same rate, so
-    /// that consecutive frames join without clicks.
-    private func convert(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
-        if buffer.format == outputFormat {
-            return buffer
-        }
-        if converter == nil || converter?.inputFormat != buffer.format {
-            converter = AVAudioConverter(from: buffer.format, to: outputFormat)
-        }
-        guard let converter else {
-            Log.audio.error(
-                "no converter from \(buffer.format.sampleRate) Hz to \(self.outputFormat.sampleRate) Hz"
-            )
-            return nil
-        }
-        let ratio = outputFormat.sampleRate / buffer.format.sampleRate
-        let capacity = AVAudioFrameCount((Double(buffer.frameLength) * ratio).rounded(.up)) + 64
-        guard let output = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: capacity) else {
-            return nil
-        }
-        let input = OnceInput(buffer)
-        var error: NSError?
-        let status = converter.convert(to: output, error: &error) { _, inputStatus in
-            input.next(inputStatus)
-        }
-        guard status != .error, output.frameLength > 0 else {
-            if let error {
-                Log.audio.error(
-                    "audio conversion failed: \(error.localizedDescription, privacy: .public)")
-            }
-            return nil
-        }
-        return output
-    }
-}
-
-/// Hands one buffer to a converter, then says that no more input is ready yet, which keeps the
-/// converter's state for the next buffer of the stream.
-private final class OnceInput: @unchecked Sendable {
-    private var buffer: AVAudioPCMBuffer?
-
-    init(_ buffer: AVAudioPCMBuffer) {
-        self.buffer = buffer
-    }
-
-    func next(_ status: UnsafeMutablePointer<AVAudioConverterInputStatus>) -> AVAudioBuffer? {
-        guard let buffer else {
-            status.pointee = .noDataNow
-            return nil
-        }
-        self.buffer = nil
-        status.pointee = .haveData
-        return buffer
     }
 }

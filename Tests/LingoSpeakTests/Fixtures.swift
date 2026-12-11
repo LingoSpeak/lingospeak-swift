@@ -143,4 +143,66 @@ enum Fixtures {
             return result
         }
     }
+
+    /// A reply frame as a test saw it.
+    struct ShownFrame: Sendable {
+        /// The rate of the frame's audio.
+        var rate: Double
+        /// The number of samples of the frame's audio.
+        var samples: Int
+        /// The frame's place in the reply, in seconds.
+        var audioTime: Double
+        /// Where the frame's audio starts on the player's timeline, in samples.
+        var playoutSample: Double?
+        /// Seconds from the frame's sound starting to the frame arriving: the player's heard time
+        /// when the frame arrived, less the time its audio starts.
+        var offset: Double?
+    }
+
+    /// Records the reply frames of `frames` as they arrive, up to the reply's last frame, with how
+    /// far the player is from each frame's sound. Ends after 30 s if the reply does not.
+    static func recordReply(
+        _ frames: AsyncStream<AvatarFrame>, output: AudioIO
+    ) -> Task<[ShownFrame], Never> {
+        let recorder = Task {
+            var seen: [ShownFrame] = []
+            for await frame in frames where !frame.isIdle {
+                let heard = output.reading()
+                var offset: Double?
+                if let time = frame.playoutTime, let heard, heard.rate == time.rate {
+                    offset = (heard.heard - time.sample) / time.rate
+                }
+                seen.append(
+                    ShownFrame(
+                        rate: frame.audioRate, samples: Int(frame.audio.frameLength),
+                        audioTime: frame.audioTime ?? -1, playoutSample: frame.playoutTime?.sample,
+                        offset: offset))
+                if frame.endsReply { break }
+            }
+            return seen
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(30))
+            recorder.cancel()
+        }
+        return recorder
+    }
+
+    /// Checks that each frame came within 40 ms of its sound, and prints the offsets.
+    static func checkSync(_ frames: [ShownFrame], label: String, latency: TimeInterval) {
+        let offsets = frames.compactMap(\.offset)
+        XCTAssertEqual(offsets.count, frames.count, "frames without a place on the player")
+        guard !offsets.isEmpty else { return }
+        let sorted = offsets.sorted()
+        let mean = offsets.reduce(0, +) / Double(offsets.count)
+        let p95 = sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))]
+        let worst = offsets.map(abs).max() ?? 0
+        print(
+            String(
+                format:
+                    "SYNC %@: %d frames, picture after sound: mean %.2f ms, p95 %.2f ms, min %.2f ms, max %.2f ms (device latency %.2f ms)",
+                label, offsets.count, mean * 1000, p95 * 1000, (sorted.first ?? 0) * 1000,
+                (sorted.last ?? 0) * 1000, latency * 1000))
+        XCTAssertLessThan(worst, 0.040, "a frame was \(worst * 1000) ms away from its sound")
+    }
 }
