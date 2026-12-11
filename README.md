@@ -35,8 +35,8 @@ swift package resolve
 ```
 
 `scripts/bootstrap.sh` runs the runtime's `scripts/build-xcframework.sh`, from any directory, and
-prints where the binary is and its size (about 350 MB, most of it the on-device voice models'
-inference code). The first build compiles the runtime in release mode and takes a while; later ones
+prints where the binary is and its size (about 350 MB: the whole runtime, with its on-device
+inference code, as one static library). The first build compiles the runtime in release mode and takes a while; later ones
 reuse the runtime's build. The system frameworks and libraries the binary needs are already in
 `Package.swift`; the build also lists them in `Frameworks/link-flags.txt`.
 
