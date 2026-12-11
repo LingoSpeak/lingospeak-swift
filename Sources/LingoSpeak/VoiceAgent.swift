@@ -200,7 +200,12 @@ public actor VoiceAgent {
             try await Self.requestMicrophoneAccess()
         }
         let audio = try AudioIO(microphone: input == .microphone)
-        let transfer = try await avatar.makeAgent(configJSON: try config.json())
+        let configJSON = try config.json()
+        // The frames whose audio the agent plays. Subscribing before the agent exists leaves no
+        // suspension point between creating the agent and starting its tasks, so a stop() that
+        // comes during the start cannot interleave with them.
+        let frames = await avatar.frames()
+        let transfer = try await avatar.makeAgent(configJSON: configJSON)
         if stopRequested || Task.isCancelled {
             ls_agent_close(transfer.pointer)
             throw CancellationError()
@@ -210,7 +215,6 @@ public actor VoiceAgent {
 
         // The sound of the replies: each frame's audio is scheduled as the frame is handed out,
         // so the face and the voice start together.
-        let frames = await avatar.frames()
         tasks.append(
             Task.detached(priority: .high) {
                 for await frame in frames where !frame.isIdle {

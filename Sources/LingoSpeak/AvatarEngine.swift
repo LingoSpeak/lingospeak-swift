@@ -259,7 +259,7 @@ public actor AvatarEngine {
             let clock = ContinuousClock()
             var deadline = clock.now
             while !Task.isCancelled {
-                guard let self, await self.pumpStep(now: clock.now) else { return }
+                guard let self, await self.pumpStep() else { return }
                 deadline += interval
                 let now = clock.now
                 if deadline < now - .milliseconds(200) {
@@ -276,11 +276,12 @@ public actor AvatarEngine {
 
     /// One tick: hands out the frame that is due and the events. Returns false when the pump
     /// should stop, because the engine is closed or nobody listens.
-    private func pumpStep(now: ContinuousClock.Instant) -> Bool {
+    private func pumpStep() -> Bool {
         guard let handle, !(frameSubscribers.isEmpty && eventSubscribers.isEmpty) else {
             pump = nil
             return false
         }
+        let now = ContinuousClock.now
         if !frameSubscribers.isEmpty {
             switch options.pacing {
             case .realtime: realtimeStep(handle, now: now)
