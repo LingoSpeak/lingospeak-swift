@@ -10,10 +10,21 @@ final class VoiceAgentTests: XCTestCase {
         let engine = try await Fixtures.openMaria(pacing: .realtime)
         let agent = VoiceAgent(avatar: engine)
         let events = await agent.events()
+        // Records the reply's frames as they are shown, up to its last one: their audio rate and
+        // length.
         let frames = await engine.frames()
+        let recorder = Task {
+            var seen: [(rate: Double, samples: Int)] = []
+            for await frame in frames where !frame.isIdle {
+                seen.append((frame.audioRate, Int(frame.audio.frameLength)))
+                if frame.endsReply { break }
+            }
+            return seen
+        }
         do {
             try await agent.start(input: .wavFile(Fixtures.speech))
         } catch LingoSpeakError.notFound(let message) {
+            recorder.cancel()
             await engine.shutdown()
             throw XCTSkip("the default voice models are not installed: \(message)")
         }
@@ -25,9 +36,14 @@ final class VoiceAgentTests: XCTestCase {
             if case .timeline = event { return true }
             return false
         }.map(\.element)
-        // The reply was drawn on the avatar's frames, with its audio.
-        let replyFrames = await Fixtures.collect(frames, timeout: .seconds(1)).map(\.element)
-            .filter { !$0.isIdle }
+        // The turn can be over by the agent's clock before the avatar has shown the whole reply;
+        // wait for its last frame, for at most 30 s.
+        let watchdog = Task {
+            try? await Task.sleep(for: .seconds(30))
+            recorder.cancel()
+        }
+        let replyFrames = await recorder.value
+        watchdog.cancel()
         let stats = await engine.stats
         await agent.stop()
         await engine.shutdown()
@@ -46,9 +62,11 @@ final class VoiceAgentTests: XCTestCase {
         XCTAssertFalse(
             reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
             "no reply text; events: \(conversation)")
+        // The reply was drawn on the avatar's frames, each with its 40 ms of speech.
         XCTAssertGreaterThan(stats.repliesStarted, 0, "the reply never reached the avatar")
+        XCTAssertGreaterThan(replyFrames.count, 10, "too few reply frames: \(replyFrames.count)")
         for frame in replyFrames {
-            XCTAssertEqual(Int(frame.audio.frameLength), Int(frame.audioRate) / 25)
+            XCTAssertEqual(frame.samples, Int(frame.rate) / 25)
         }
 
         let timelines = conversation.compactMap { event -> TurnTimeline? in
