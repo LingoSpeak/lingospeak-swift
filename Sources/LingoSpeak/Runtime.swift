@@ -118,8 +118,9 @@ enum Runtime {
     }
 }
 
-/// A C handle on its way from the thread that made it to the actor that owns it. The pointer is
-/// used by one owner at a time, which is what makes the transfer safe.
-struct HandleTransfer: @unchecked Sendable {
+/// A C handle (`ls_engine *` or `ls_agent *`) with one owner at a time: the thread that made it,
+/// then the actor that keeps it, then the queue that closes it. Only the owner calls the C library
+/// with it, which is what makes moving it between threads safe.
+struct OwnedHandle: @unchecked Sendable {
     let pointer: OpaquePointer
 }

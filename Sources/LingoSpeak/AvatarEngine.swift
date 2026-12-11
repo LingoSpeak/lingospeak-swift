@@ -44,7 +44,8 @@ public actor AvatarEngine {
     public nonisolated let options: EngineOptions
 
     private let queue: DispatchSerialQueue
-    private var handle: OpaquePointer?
+    private var owned: OwnedHandle?
+    private var handle: OpaquePointer? { owned?.pointer }
     private let copier = FrameCopier()
     private var frameSubscribers: [UUID: AsyncStream<AvatarFrame>.Continuation] = [:]
     private var eventSubscribers: [UUID: AsyncStream<EngineEvent>.Continuation] = [:]
@@ -63,9 +64,9 @@ public actor AvatarEngine {
         queue.asUnownedSerialExecutor()
     }
 
-    init(handle: HandleTransfer, package: AvatarPackage, options: EngineOptions) {
+    init(handle: OwnedHandle, package: AvatarPackage, options: EngineOptions) {
         self.queue = DispatchSerialQueue(label: "ai.lingospeak.engine", qos: .userInteractive)
-        self.handle = handle.pointer
+        self.owned = handle
         self.package = package
         self.options = options
     }
@@ -74,11 +75,10 @@ public actor AvatarEngine {
         pump?.cancel()
         for continuation in frameSubscribers.values { continuation.finish() }
         for continuation in eventSubscribers.values { continuation.finish() }
-        if let handle {
+        if let owned {
             // Closing joins the render thread and ends the metering session, so it is not done on
             // the thread that let the engine go.
-            let transfer = HandleTransfer(pointer: handle)
-            DispatchQueue.global(qos: .utility).async { ls_engine_close(transfer.pointer) }
+            DispatchQueue.global(qos: .utility).async { ls_engine_close(owned.pointer) }
         }
     }
 
@@ -107,7 +107,7 @@ public actor AvatarEngine {
                 guard let engine else {
                     throw LingoSpeakError.internalFailure("the runtime opened no engine")
                 }
-                return HandleTransfer(pointer: engine)
+                return OwnedHandle(pointer: engine)
             }
         }
         return AvatarEngine(handle: handle, package: package, options: options)
@@ -216,7 +216,7 @@ public actor AvatarEngine {
         frameSubscribers.removeAll()
         eventSubscribers.removeAll()
         ls_engine_close(handle)
-        self.handle = nil
+        owned = nil
     }
 
     /// Ends every engine and agent of the process: their metering sessions send their last
@@ -229,7 +229,7 @@ public actor AvatarEngine {
     /// Creates the runtime's agent on this engine, so that the agent's replies are drawn on its
     /// frames. The engine's handle is used here, on the actor, so the call cannot overlap another
     /// call on the engine; it blocks the actor while the agent loads its models.
-    func makeAgent(configJSON: String) throws -> HandleTransfer {
+    func makeAgent(configJSON: String) throws -> OwnedHandle {
         guard let handle else {
             throw LingoSpeakError.invalidArgument("the avatar engine is shut down")
         }
@@ -238,7 +238,7 @@ public actor AvatarEngine {
         guard let agent else {
             throw LingoSpeakError.internalFailure("the runtime made no agent")
         }
-        return HandleTransfer(pointer: agent)
+        return OwnedHandle(pointer: agent)
     }
 
     // MARK: - The pump
