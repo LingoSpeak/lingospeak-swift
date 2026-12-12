@@ -25,33 +25,35 @@ not link. They come in a later release.
 
 ## Install
 
-The runtime binary is published on the GitHub release: `Package.swift` declares it as a
-remote binary target (a URL with a checksum), so no runtime checkout is needed to get it
-(the private-repository fetch limitation below notwithstanding).
-Version 0.1.0 carries `LingoSpeakCore.xcframework.zip` (about 97 MB zipped; about 350 MB
-unpacked: the whole runtime, with its on-device inference code, as one static library) on
-release `v0.1.0` of this repository.
+The runtime binary is a remote binary target in `Package.swift` (a URL with a checksum), so
+no runtime checkout is needed to get it. Version 0.1.0's
+`LingoSpeakCore.xcframework.zip` (about 97 MB zipped; about 350 MB unpacked: the whole
+runtime, with its on-device inference code, as one static library) is published in two
+places with identical bytes:
 
-This repository is private, and so is the release asset. Known limitation, tested with
-`swift build` and `xcodebuild -resolvePackageDependencies`: SwiftPM's own artifact fetch
-gets a 404 for this private asset even with GitHub credentials configured for git (a `gh`
-credential helper, `osxkeychain`) or a `~/.netrc` token, because GitHub returns 404 rather
-than 401 for assets it will not show you. Git credentials are still needed to clone this
-package itself. Fetching inside Xcode while signed in to a GitHub account was not tested.
+- the public mirror `Package.swift` points at:
+  `https://pub-17189915983c46f9a0dc3af5bccb7eac.r2.dev/releases/v0.1.0/LingoSpeakCore.xcframework.zip`
+- release `v0.1.0` of this repository, as the same-named asset.
 
-The download that works today is an authenticated one with `gh`, verified against the
-checksum in `Package.swift`:
+SwiftPM downloads the binary from the public mirror unauthenticated and verifies the
+checksum from `Package.swift`; no GitHub authentication is needed for the binary. This
+repository itself is private, so git credentials are still needed to clone or depend on
+the package source. The mirror exists because SwiftPM's fetch of the private GitHub
+release asset returned 404 in testing (`swift build` and
+`xcodebuild -resolvePackageDependencies`, even with a `gh` git credential helper or a
+`~/.netrc` token), while the mirror fetch returned the identical zip (sha256
+`1e5929ec7ed3296f6fdaa5d879ed9cc40c5f51752c2ba4e056b1d64d55080dc2`, matching
+`Package.swift`).
+
+Fallback only: the GitHub copy can also be downloaded with `gh`, verified against the
+checksum in `Package.swift`, unzipped into `Frameworks/`, and used through the
+local-build fallback below:
 
 ```sh
 gh release download v0.1.0 --repo LingoSpeak/lingospeak-swift \
   --pattern LingoSpeakCore.xcframework.zip --dir /tmp/lingospeak-release
 shasum -a 256 /tmp/lingospeak-release/LingoSpeakCore.xcframework.zip   # must match Package.swift
 ```
-
-Then unzip it into `Frameworks/` and use the local-build fallback below (point the
-`LingoSpeakCore` target at `Frameworks/LingoSpeakCore.xcframework` in a local, uncommitted
-edit). Until SwiftPM fetches private release assets reliably, that is the consumer path;
-the remote URL and checksum stand ready for when it does, and for any future public mirror.
 
 The system frameworks and libraries the binary needs are already in `Package.swift`.
 
@@ -164,17 +166,26 @@ xcodebuild -project LingoSpeakDemo.xcodeproj -scheme LingoSpeakDemo \
 Maintainers cut a release from a runtime checkout with `scripts/release.sh`. Because
 `Package.swift` must carry the zip's checksum at the tagged commit, the flow is two steps:
 
+Dual publish: every release zip goes both to the GitHub release and to the public mirror
+(bucket `lingospeak-downloads`, public base URL in `Package.swift`), because SwiftPM
+cannot fetch the private GitHub asset unauthenticated. Set `MIRROR_BASE_URL` to that
+base URL and give the operator's shell Cloudflare credentials (`CLOUDFLARE_API_TOKEN`,
+`CLOUDFLARE_ACCOUNT_ID`; via Fort in this project, never committed).
+
 1. Build and checksum only (publishes nothing): `scripts/release.sh --dry-run 0.1.0 out`.
    This builds `out/LingoSpeakCore.xcframework.zip` from `LINGOSPEAK_RUNTIME` (default: the
    sibling `../lingospeak-runtime`, else `~/Development/lingospeak-runtime`) and prints the
-   `Package.swift` binary-target snippet with the release URL and checksum.
+   `Package.swift` binary-target snippet (mirror URL when `MIRROR_BASE_URL` is set, else
+   the GitHub release URL) with the checksum.
 2. Put that snippet in `Package.swift`, merge to `main`, then publish the already-built zip:
    `scripts/release.sh --publish-only out/LingoSpeakCore.xcframework.zip 0.1.0`.
-   This creates tag `v0.1.0` at the merged `main` commit and the GitHub release with the zip
-   attached in one step; the tag is lightweight. Tag the runtime repository `v0.1.0` at the
-   build commit the script recorded.
-   Publish promptly after merging: between the merge and step 2, `main` points at an asset
-   that does not exist yet (first release only; later releases can reuse a published zip).
+   With `MIRROR_BASE_URL` set this uploads the zip to the mirror first (`wrangler r2 object
+   put --remote`), then creates tag `v0.1.0` at the merged `main` commit and the GitHub
+   release with the zip attached in one step; the tag is lightweight. Tag the runtime
+   repository `v0.1.0` at the build commit the script recorded.
+   Publish promptly after merging: between the merge and step 2, `main` points at a mirror
+   URL whose object does not exist yet (first release only; later releases can reuse a
+   published zip).
 
 ## Tests
 
@@ -190,7 +201,8 @@ check the lips against the sound play a few seconds of speech through the speake
 
 ## Status
 
-Version 0.1.0, macOS only. The binary is published on this repository's `v0.1.0` release as a
-remote binary target with a checksum, so consumers need no runtime checkout; see Install for
-the private-repository fetch limitation and the working download path. iOS 17 is declared, but
-the binary has no iOS slices yet (macOS slices only), so iOS builds do not link.
+Version 0.1.0, macOS only. The binary is a remote binary target with a checksum, fetched by
+SwiftPM from a public mirror (identical copy on this repository's `v0.1.0` release), so
+consumers need no runtime checkout and no GitHub authentication for the binary; see Install.
+iOS 17 is declared, but the binary has no iOS slices yet (macOS slices only), so iOS builds
+do not link.
