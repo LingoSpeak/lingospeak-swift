@@ -35,10 +35,21 @@
 #                            uploads there too; when unset, the snippet points at the
 #                            GitHub release asset and no mirror upload happens.
 #   MIRROR_BUCKET            R2 bucket for the mirror upload. Default lingospeak-downloads.
-#   WRANGLER                 wrangler binary for the mirror upload. Default: wrangler on
-#                            PATH. The operator supplies CLOUDFLARE_API_TOKEN and
-#                            CLOUDFLARE_ACCOUNT_ID in the environment (via Fort in this
-#                            project); this script never prints them.
+#   LSW_DOWNLOADS_R2_ACCESS_KEY_ID, LSW_DOWNLOADS_R2_SECRET_ACCESS_KEY
+#                            Bucket-scoped R2 credentials for the mirror upload,
+#                            supplied via Fort at runtime (names only here; values are
+#                            never printed, logged, or committed). The script maps them
+#                            to AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY for the aws cli
+#                            call only. LSW_DOWNLOADS_R2_ACCESS_KEY_SECRET is accepted
+#                            as an alias for the secret name.
+#   LSW_DOWNLOADS_R2_ENDPOINT  S3 endpoint of the R2 account, for example
+#                            https://<account-id>.r2.cloudflarestorage.com. Required for
+#                            a mirror upload; set LSW_DOWNLOADS_R2_ACCOUNT_ID instead and
+#                            the endpoint is built from it. The endpoint is non-secret
+#                            configuration kept beside the credentials in Fort; it is
+#                            deliberately not derived from any account token, so a
+#                            mirror upload never needs account-level credentials.
+#   AWS_CLI                  aws binary for the mirror upload. Default: aws on PATH.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -56,6 +67,44 @@ mirror_bucket() {
 
 mirror_url() {
   printf '%s/releases/%s/%s' "${MIRROR_BASE_URL%/}" "$TAG_NAME" "$ZIP_NAME"
+}
+
+mirror_endpoint() {
+  if [ -n "${LSW_DOWNLOADS_R2_ENDPOINT:-}" ]; then
+    printf '%s' "$LSW_DOWNLOADS_R2_ENDPOINT"
+  elif [ -n "${LSW_DOWNLOADS_R2_ACCOUNT_ID:-}" ]; then
+    printf 'https://%s.r2.cloudflarestorage.com' "$LSW_DOWNLOADS_R2_ACCOUNT_ID"
+  else
+    echo "error: a mirror upload needs LSW_DOWNLOADS_R2_ENDPOINT (https://<account-id>.r2.cloudflarestorage.com) or LSW_DOWNLOADS_R2_ACCOUNT_ID in the environment" >&2
+    return 1
+  fi
+}
+
+check_mirror_env() {
+  # Fails naming the missing variable; prints nothing secret. Used before any
+  # network call, including on --dry-run, so a misconfigured shell stops here.
+  if ! command -v "${AWS_CLI:-aws}" >/dev/null 2>&1; then
+    echo "error: aws cli not found (${AWS_CLI:-aws}); install aws-cli or set AWS_CLI" >&2
+    return 1
+  fi
+  if [ -z "${LSW_DOWNLOADS_R2_ACCESS_KEY_ID:-}" ] || { [ -z "${LSW_DOWNLOADS_R2_SECRET_ACCESS_KEY:-}" ] && [ -z "${LSW_DOWNLOADS_R2_ACCESS_KEY_SECRET:-}" ]; }; then
+    echo "error: a mirror upload needs LSW_DOWNLOADS_R2_ACCESS_KEY_ID and LSW_DOWNLOADS_R2_SECRET_ACCESS_KEY in the environment (via Fort)" >&2
+    return 1
+  fi
+  mirror_endpoint >/dev/null
+}
+
+mirror_upload() {
+  # $1 = zip, $2 = s3 uri. Credentials reach the aws cli only through its
+  # environment; they are never echoed or written to a file.
+  local endpoint
+  check_mirror_env || return 1
+  endpoint="$(mirror_endpoint)"
+  AWS_ACCESS_KEY_ID="$LSW_DOWNLOADS_R2_ACCESS_KEY_ID" \
+  AWS_SECRET_ACCESS_KEY="${LSW_DOWNLOADS_R2_SECRET_ACCESS_KEY:-${LSW_DOWNLOADS_R2_ACCESS_KEY_SECRET:-}}" \
+  AWS_DEFAULT_REGION=auto \
+  "${AWS_CLI:-aws}" --endpoint-url "$endpoint" s3 cp "$1" "$2" \
+    --content-type=application/zip
 }
 
 sha256() {
@@ -115,9 +164,10 @@ publish() {
   if [ "$DRY_RUN" = 1 ]; then
     echo "dry run: would run from $ROOT at $target:"
     if [ -n "${MIRROR_BASE_URL:-}" ]; then
+      check_mirror_env
       murl="$(mirror_url)"
-      echo "  ${WRANGLER:-wrangler} r2 object put $bucket/releases/$TAG_NAME/$ZIP_NAME \\"
-      echo "    --file=\"$1\" --content-type=application/zip --remote -y"
+      echo "  ${AWS_CLI:-aws} --endpoint-url $(mirror_endpoint) s3 cp \"$1\" \\"
+      echo "    s3://$bucket/releases/$TAG_NAME/$ZIP_NAME --content-type=application/zip"
       echo "  mirror: $murl (sha256 $2)"
     fi
     echo "  gh release create $TAG_NAME --repo $slug --target $target \\"
@@ -130,8 +180,7 @@ publish() {
   if [ -n "${MIRROR_BASE_URL:-}" ]; then
     murl="$(mirror_url)"
     echo "mirror: uploading $1 to $bucket/releases/$TAG_NAME/$ZIP_NAME (sha256 $2)"
-    "${WRANGLER:-wrangler}" r2 object put "$bucket/releases/$TAG_NAME/$ZIP_NAME" \
-      --file="$1" --content-type=application/zip --remote -y
+    mirror_upload "$1" "s3://$bucket/releases/$TAG_NAME/$ZIP_NAME"
     echo "mirror: $murl (sha256 $2)"
   fi
   (cd "$ROOT" && gh release create "$TAG_NAME" --repo "$slug" --target "$target" \
