@@ -25,18 +25,33 @@ not link. They come in a later release.
 
 ## Install
 
-The runtime binary comes from the GitHub release: `Package.swift` declares it as a remote
-binary target (a URL with a checksum), so the package resolves without a runtime checkout.
+The runtime binary is published on the GitHub release: `Package.swift` declares it as a
+remote binary target (a URL with a checksum), so no runtime checkout is needed to get it
+(the private-repository fetch limitation below notwithstanding).
 Version 0.1.0 carries `LingoSpeakCore.xcframework.zip` (about 97 MB zipped; about 350 MB
 unpacked: the whole runtime, with its on-device inference code, as one static library) on
 release `v0.1.0` of this repository.
 
-This repository is private, and so is the release asset. SwiftPM fetches the asset over HTTPS
-as your signed-in user, so configure GitHub credentials for `github.com` before resolving —
-for example `gh auth setup-git` with an account that can read this repository — the same
-credentials `git clone` needs. An unauthenticated fetch fails with a 404, because GitHub
-returns 404 rather than 401 for assets it will not show you. One-time setup is enough;
-`swift package resolve` (and Xcode) then fetch and checksum-verify the binary automatically.
+This repository is private, and so is the release asset. Known limitation, tested with
+`swift build` and `xcodebuild -resolvePackageDependencies`: SwiftPM's own artifact fetch
+gets a 404 for this private asset even with GitHub credentials configured for git (a `gh`
+credential helper, `osxkeychain`) or a `~/.netrc` token, because GitHub returns 404 rather
+than 401 for assets it will not show you. Git credentials are still needed to clone this
+package itself. Fetching inside Xcode while signed in to a GitHub account was not tested.
+
+The download that works today is an authenticated one with `gh`, verified against the
+checksum in `Package.swift`:
+
+```sh
+gh release download v0.1.0 --repo LingoSpeak/lingospeak-swift \
+  --pattern LingoSpeakCore.xcframework.zip --dir /tmp/lingospeak-release
+shasum -a 256 /tmp/lingospeak-release/LingoSpeakCore.xcframework.zip   # must match Package.swift
+```
+
+Then unzip it into `Frameworks/` and use the local-build fallback below (point the
+`LingoSpeakCore` target at `Frameworks/LingoSpeakCore.xcframework` in a local, uncommitted
+edit). Until SwiftPM fetches private release assets reliably, that is the consumer path;
+the remote URL and checksum stand ready for when it does, and for any future public mirror.
 
 The system frameworks and libraries the binary needs are already in `Package.swift`.
 
@@ -175,7 +190,7 @@ check the lips against the sound play a few seconds of speech through the speake
 
 ## Status
 
-Version 0.1.0, macOS only. The binary is downloaded from this repository's `v0.1.0` release as a
-remote binary target with a checksum, so consumers need no runtime checkout (see Install for
-the authenticated-fetch requirement on this private repository). iOS 17 is declared, but the
-binary has no iOS slices yet (macOS slices only), so iOS builds do not link.
+Version 0.1.0, macOS only. The binary is published on this repository's `v0.1.0` release as a
+remote binary target with a checksum, so consumers need no runtime checkout; see Install for
+the private-repository fetch limitation and the working download path. iOS 17 is declared, but
+the binary has no iOS slices yet (macOS slices only), so iOS builds do not link.
