@@ -67,6 +67,11 @@ public struct EngineOptions: Sendable, Equatable {
     public var sdkVersion: String
     /// The operating system's version, reported to metering, such as `14.5.0`.
     public var osVersion: String
+    /// How many frames of a reply are rendered before its first frame is shown: the playout buffer.
+    /// Two by default, which is 80 ms of frames. The first frame then waits for them, so the frames
+    /// behind it are ready when their slots open. Zero shows each reply's first frame as soon as it
+    /// is drawn. At most 16.
+    public var playoutBufferFrames: Int
 
     /// Options with the defaults, changed where an argument is given.
     public init(
@@ -77,7 +82,8 @@ public struct EngineOptions: Sendable, Equatable {
         encoderResource: URL? = nil,
         sdkName: String = "lingospeak-swift",
         sdkVersion: String = LingoSpeak.version,
-        osVersion: String = EngineOptions.currentOSVersion
+        osVersion: String = EngineOptions.currentOSVersion,
+        playoutBufferFrames: Int = 2
     ) {
         self.pacing = pacing
         self.encoderCompute = encoderCompute
@@ -87,6 +93,7 @@ public struct EngineOptions: Sendable, Equatable {
         self.sdkName = sdkName
         self.sdkVersion = sdkVersion
         self.osVersion = osVersion
+        self.playoutBufferFrames = playoutBufferFrames
     }
 
     /// The version of the running operating system, as `major.minor.patch`.
@@ -105,6 +112,9 @@ public struct EngineOptions: Sendable, Equatable {
         options.encoder_compute = encoderCompute.code
         options.visual_compute = visualCompute.code
         options.metering = metering ? 1 : 0
+        // A negative count is sent as an impossible one, so the runtime refuses it as a bad argument.
+        options.playout_buffer_frames =
+            playoutBufferFrames < 0 ? UInt32.max : UInt32(clamping: playoutBufferFrames)
         return try Runtime.withOptionalCString(encoderResource?.path(percentEncoded: false)) {
             resource in
             try sdkName.withCString { name in
