@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Cuts a Swift SDK release: builds LingoSpeakCore.xcframework from the runtime, zips it,
-# prints the Package.swift binaryTarget snippet for the GitHub release asset, and (unless
-# --dry-run) publishes the release with gh.
+# prints the Package.swift binaryTarget snippet, and (unless --dry-run) dual-publishes:
+# the zip goes to the public mirror (when MIRROR_BASE_URL is set) and to the GitHub
+# release with gh. Package.swift points at the mirror, because SwiftPM cannot fetch
+# the private GitHub release asset unauthenticated.
 #
 # Usage:
 #   scripts/release.sh [--dry-run] <version> [out-dir]
@@ -13,8 +15,9 @@
 #                                                # prints the binaryTarget snippet
 #   2. Put the snippet in Package.swift, open a PR, merge it to main.
 #   3. scripts/release.sh --publish-only out/LingoSpeakCore.xcframework.zip 0.1.0
-#      Creates tag v0.1.0 at the current swift HEAD (merged main) and the GitHub release
-#      on this repository with the zip attached, in one gh command.
+#      Uploads the zip to the mirror first (when MIRROR_BASE_URL is set), then creates
+#      tag v0.1.0 at the current swift HEAD (merged main) and the GitHub release on this
+#      repository with the zip attached, in one gh command.
 # Running without --dry-run and without --publish-only does steps 1 and 3 in one pass; use
 # it only when Package.swift already carries this zip's checksum (a re-run of a cut release).
 #
@@ -26,6 +29,16 @@
 #   LINGOSPEAK_RUNTIME_COMMIT  runtime commit recorded in the release notes. The build
 #                            mode fills this in from the checkout; --publish-only reads it
 #                            from here (the notes say "recorded at build time" when unset).
+#   MIRROR_BASE_URL          public base URL of the downloads mirror, for example
+#                            https://pub-<hash>.r2.dev (bucket lingospeak-downloads).
+#                            When set, the snippet points at the mirror and publishing
+#                            uploads there too; when unset, the snippet points at the
+#                            GitHub release asset and no mirror upload happens.
+#   MIRROR_BUCKET            R2 bucket for the mirror upload. Default lingospeak-downloads.
+#   WRANGLER                 wrangler binary for the mirror upload. Default: wrangler on
+#                            PATH. The operator supplies CLOUDFLARE_API_TOKEN and
+#                            CLOUDFLARE_ACCOUNT_ID in the environment (via Fort in this
+#                            project); this script never prints them.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -33,7 +46,16 @@ NAME="LingoSpeakCore"
 ZIP_NAME="$NAME.xcframework.zip"
 
 usage() {
-  sed -n '2,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+  awk 'NR == 1 { next } /^set -euo pipefail/ { exit } { sub(/^# ?/, ""); print }' \
+    "${BASH_SOURCE[0]}" >&2
+}
+
+mirror_bucket() {
+  printf '%s' "${MIRROR_BUCKET:-lingospeak-downloads}"
+}
+
+mirror_url() {
+  printf '%s/releases/%s/%s' "${MIRROR_BASE_URL%/}" "$TAG_NAME" "$ZIP_NAME"
 }
 
 sha256() {
@@ -69,28 +91,48 @@ write_notes() {
     else
       echo "- Runtime build commit: recorded at build time (see the release PR)."
     fi
-    echo "- This repository is private: SwiftPM's own artifact fetch gets a 404 even"
-    echo "  with git credentials or a ~/.netrc token configured (tested). Download"
-    echo "  the asset with gh and verify it against the Package.swift checksum;"
-    echo "  see the README Install section."
+    if [ -n "${MIRROR_BASE_URL:-}" ]; then
+      echo "- Mirror: \`$(mirror_url)\` (same bytes, sha256 \`$2\`); Package.swift"
+      echo "  fetches from the mirror, so SwiftPM needs no GitHub auth for the binary."
+      echo "  This repository stays private; git credentials are only needed to clone it."
+    else
+      echo "- This repository is private: SwiftPM's own fetch of the GitHub asset gets"
+      echo "  a 404 even with git credentials or a ~/.netrc token (tested). Download"
+      echo "  the asset with gh and verify it against the Package.swift checksum;"
+      echo "  see the README Install section."
+    fi
   }
 }
 
 publish() {
   # $1 = zip, $2 = zip sha256, $3 = runtime commit
-  local slug target notes
+  local slug target notes bucket murl
   slug="$(repo_slug)"
   target="$(git -C "$ROOT" rev-parse HEAD)"
+  bucket="$(mirror_bucket)"
   notes="$(mktemp)"
   write_notes "$1" "$2" "$3" "$target" >"$notes"
   if [ "$DRY_RUN" = 1 ]; then
     echo "dry run: would run from $ROOT at $target:"
+    if [ -n "${MIRROR_BASE_URL:-}" ]; then
+      murl="$(mirror_url)"
+      echo "  ${WRANGLER:-wrangler} r2 object put $bucket/releases/$TAG_NAME/$ZIP_NAME \\"
+      echo "    --file=\"$1\" --content-type=application/zip --remote -y"
+      echo "  mirror: $murl (sha256 $2)"
+    fi
     echo "  gh release create $TAG_NAME --repo $slug --target $target \\"
     echo "    --title \"LingoSpeak Swift SDK $TAG_NAME\" --notes-file <notes> \"$1\""
     echo "release notes would be:"
     sed 's/^/  /' "$notes"
     /bin/rm -f "$notes"
     return 0
+  fi
+  if [ -n "${MIRROR_BASE_URL:-}" ]; then
+    murl="$(mirror_url)"
+    echo "mirror: uploading $1 to $bucket/releases/$TAG_NAME/$ZIP_NAME (sha256 $2)"
+    "${WRANGLER:-wrangler}" r2 object put "$bucket/releases/$TAG_NAME/$ZIP_NAME" \
+      --file="$1" --content-type=application/zip --remote -y
+    echo "mirror: $murl (sha256 $2)"
   fi
   (cd "$ROOT" && gh release create "$TAG_NAME" --repo "$slug" --target "$target" \
     --title "LingoSpeak Swift SDK $TAG_NAME" --notes-file "$notes" "$1")
@@ -246,13 +288,18 @@ echo "zip: $ZIP ($SIZE bytes)"
 echo "sha256: $CHECKSUM"
 
 SLUG="$(repo_slug)"
+if [ -n "${MIRROR_BASE_URL:-}" ]; then
+  SNIPPET_URL="$(mirror_url)"
+else
+  SNIPPET_URL="https://github.com/$SLUG/releases/download/$TAG_NAME/$ZIP_NAME"
+fi
 cat <<EOF
 
 Package.swift snippet (binaryTarget for $TAG_NAME):
 
         .binaryTarget(
             name: "$NAME",
-            url: "https://github.com/$SLUG/releases/download/$TAG_NAME/$ZIP_NAME",
+            url: "$SNIPPET_URL",
             checksum: "$CHECKSUM"
         ),
 EOF
