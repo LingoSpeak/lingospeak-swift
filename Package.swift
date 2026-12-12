@@ -5,7 +5,7 @@ let package = Package(
     name: "LingoSpeak",
     platforms: [
         .macOS(.v14),
-        // Declared for the next release. The binary has no iOS slices yet, so iOS builds fail.
+        // The v0.2.0 binary carries iOS device and simulator slices, avatar-only on iOS; the voice agent remains macOS-only.
         .iOS(.v17),
     ],
     products: [
