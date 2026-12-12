@@ -1,3 +1,4 @@
+#if os(macOS)
 import XCTest
 
 @testable import LingoSpeak
@@ -78,3 +79,4 @@ final class VoiceAgentTests: XCTestCase {
         )
     }
 }
+#endif

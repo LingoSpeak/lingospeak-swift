@@ -1,3 +1,4 @@
+#if os(macOS)
 import AVFoundation
 import Foundation
 import LingoSpeakCore
@@ -477,3 +478,4 @@ private struct AgentConfigJSON: Encodable {
         case maxReplyTokens = "max_reply_tokens"
     }
 }
+#endif

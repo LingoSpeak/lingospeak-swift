@@ -14,6 +14,7 @@ final class DecodingTests: XCTestCase {
         XCTAssertNil(EngineEvent(json: "not json"))
     }
 
+    #if os(macOS)
     func testVoiceEvents() {
         XCTAssertEqual(
             VoiceEvent(json: #"{"event":"user_speech_started","at_ms":560.5}"#),
@@ -42,7 +43,9 @@ final class DecodingTests: XCTestCase {
             .error(stage: "tts", message: "no voice"))
         XCTAssertNil(VoiceEvent(json: #"{"event":"something_new","turn":1}"#))
     }
+    #endif
 
+    #if os(macOS)
     func testTimelineEvent() throws {
         let json = #"""
             {"event":"turn_timeline","turn":3,"speech_start_ms":560,"speech_end_ms":3343,
@@ -79,7 +82,9 @@ final class DecodingTests: XCTestCase {
         let encoded = try JSONEncoder().encode(timeline)
         XCTAssertEqual(try JSONDecoder().decode(TurnTimeline.self, from: encoded), timeline)
     }
+    #endif
 
+    #if os(macOS)
     func testTimelineNestedUnderItsEvent() throws {
         let json = #"{"event":"timeline","timeline":{"turn":1,"speech_end_ms":10,"audio_start_ms":15}}"#
         guard case .timeline(let timeline) = try XCTUnwrap(VoiceEvent(json: json)) else {
@@ -90,6 +95,7 @@ final class DecodingTests: XCTestCase {
         XCTAssertFalse(timeline.speculated)
         XCTAssertEqual(timeline.transcript, "")
     }
+    #endif
 
     func testEngineStats() throws {
         let json = #"""
@@ -135,6 +141,7 @@ final class DecodingTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(EngineStats.self, from: encoded), stats)
     }
 
+    #if os(macOS)
     func testAgentConfigJSON() throws {
         let config = VoiceAgent.Config(
             stack: .light, persona: "Be brief.", voice: "voice_1",
@@ -160,6 +167,7 @@ final class DecodingTests: XCTestCase {
         XCTAssertNil(defaults["voice"])
         XCTAssertNil(defaults["pause_ms"])
     }
+    #endif
 
     func testAvatarBuildResourcesMatchTheLibraryListing() throws {
         // Maria's feathertalk build as the production catalogue lists it, encoder included.
