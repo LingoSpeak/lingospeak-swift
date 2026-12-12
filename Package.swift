@@ -13,12 +13,14 @@ let package = Package(
         .library(name: "LingoSpeakUI", targets: ["LingoSpeakUI"]),
     ],
     targets: [
-        // The runtime's C library, downloaded from the GitHub release asset (scripts/release.sh).
+        // The runtime's C library, downloaded from its public mirror (scripts/release.sh);
+        // the identical zip is the v0.1.0 GitHub release asset. The mirror URL needs no
+        // GitHub authentication, unlike the private release asset.
         // For a local runtime build instead, scripts/bootstrap.sh builds it into Frameworks/,
         // which git ignores; point this target back at that path locally, uncommitted.
         .binaryTarget(
             name: "LingoSpeakCore",
-            url: "https://github.com/LingoSpeak/lingospeak-swift/releases/download/v0.1.0/LingoSpeakCore.xcframework.zip",
+            url: "https://pub-17189915983c46f9a0dc3af5bccb7eac.r2.dev/releases/v0.1.0/LingoSpeakCore.xcframework.zip",
             checksum: "1e5929ec7ed3296f6fdaa5d879ed9cc40c5f51752c2ba4e056b1d64d55080dc2"
         ),
         .target(
