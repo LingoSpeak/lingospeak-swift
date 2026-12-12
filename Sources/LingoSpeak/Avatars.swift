@@ -108,6 +108,36 @@ public struct DownloadProgress: Sendable, Equatable {
 public struct AvatarSummary: Sendable, Codable, Equatable, Identifiable {
     /// One build of the avatar's package.
     public struct Build: Sendable, Codable, Equatable {
+        /// One shared engine resource a build requires, downloaded with the package.
+        public struct Resource: Sendable, Codable, Equatable {
+            /// The resource id, such as `feathertalk-encoder`.
+            public var id: String
+            /// The resource's version.
+            public var version: String
+            /// The lowercase hex sha256 of the resource.
+            public var sha256: String
+            /// The resource's size in bytes.
+            public var sizeBytes: Int64
+
+            enum CodingKeys: String, CodingKey {
+                case id, version, sha256
+                case sizeBytes = "size_bytes"
+            }
+
+            /// Reads a resource. The version may be a string or a number.
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                id = try container.decode(String.self, forKey: .id)
+                if let text = try? container.decode(String.self, forKey: .version) {
+                    version = text
+                } else {
+                    version = String(try container.decode(Int64.self, forKey: .version))
+                }
+                sha256 = try container.decode(String.self, forKey: .sha256)
+                sizeBytes = try container.decode(Int64.self, forKey: .sizeBytes)
+            }
+        }
+
         /// The engine the package is built for, such as `feathertalk`.
         public var engine: String
         /// The platform, such as `macos`.
@@ -118,9 +148,12 @@ public struct AvatarSummary: Sendable, Codable, Equatable, Identifiable {
         public var sizeBytes: Int64
         /// The lowercase hex sha256 of the package.
         public var sha256: String
+        /// The shared engine resources this package requires, such as the FeatherTalk encoder.
+        /// Empty when the library lists none for this build.
+        public var resources: [Resource]
 
         enum CodingKeys: String, CodingKey {
-            case engine, platform, version, sha256
+            case engine, platform, version, sha256, resources
             case sizeBytes = "size_bytes"
         }
 
@@ -136,6 +169,7 @@ public struct AvatarSummary: Sendable, Codable, Equatable, Identifiable {
             }
             sizeBytes = try container.decode(Int64.self, forKey: .sizeBytes)
             sha256 = try container.decode(String.self, forKey: .sha256)
+            resources = try container.decodeIfPresent([Resource].self, forKey: .resources) ?? []
         }
     }
 

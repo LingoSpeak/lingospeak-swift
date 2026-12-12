@@ -160,4 +160,37 @@ final class DecodingTests: XCTestCase {
         XCTAssertNil(defaults["voice"])
         XCTAssertNil(defaults["pause_ms"])
     }
+
+    func testAvatarBuildResourcesMatchTheLibraryListing() throws {
+        // Maria's feathertalk build as the production catalogue lists it, encoder included.
+        let json = #"""
+            [{"id":"maria","name":"Maria","preview_url":null,
+              "engines":[{"engine":"feathertalk","platform":"macos","version":"1",
+                "size_bytes":1234567,
+                "sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "resources":[{"id":"feathertalk-encoder","version":"1",
+                  "sha256":"1deab2f5afd5e755a460fea9e4db1013ceb7a25252f16615f36f63ad9ab834c6",
+                  "size_bytes":13544599}]}]}]
+            """#
+        let avatars = try Runtime.decode([AvatarSummary].self, from: json)
+        let build = try XCTUnwrap(avatars.first?.engines.first)
+        XCTAssertEqual(build.engine, "feathertalk")
+        XCTAssertEqual(build.resources.count, 1)
+        let resource = try XCTUnwrap(build.resources.first)
+        XCTAssertEqual(resource.id, "feathertalk-encoder")
+        XCTAssertEqual(resource.version, "1")
+        XCTAssertEqual(
+            resource.sha256, "1deab2f5afd5e755a460fea9e4db1013ceb7a25252f16615f36f63ad9ab834c6")
+        XCTAssertEqual(resource.sizeBytes, 13_544_599)
+
+        // A build the listing gives no resources still reads, with none.
+        let bare = #"""
+            [{"id":"maria","name":"Maria","preview_url":null,
+              "engines":[{"engine":"feathertalk","platform":"macos","version":"1",
+                "size_bytes":1234567,
+                "sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}]
+            """#
+        let without = try Runtime.decode([AvatarSummary].self, from: bare)
+        XCTAssertEqual(without.first?.engines.first?.resources, [])
+    }
 }
