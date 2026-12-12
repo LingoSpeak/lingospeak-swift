@@ -25,20 +25,37 @@ not link. They come in a later release.
 
 ## Install
 
-The runtime binary is built locally for now. Clone this repository next to a checkout of the
-runtime (`~/Development/lingospeak-runtime`, or set `LINGOSPEAK_RUNTIME`), build the binary, then
-resolve the package:
+The runtime binary comes from the GitHub release: `Package.swift` declares it as a remote
+binary target (a URL with a checksum), so the package resolves without a runtime checkout.
+Version 0.1.0 carries `LingoSpeakCore.xcframework.zip` (about 97 MB zipped; about 350 MB
+unpacked: the whole runtime, with its on-device inference code, as one static library) on
+release `v0.1.0` of this repository.
+
+This repository is private, and so is the release asset. SwiftPM fetches the asset over HTTPS
+as your signed-in user, so configure GitHub credentials for `github.com` before resolving —
+for example `gh auth setup-git` with an account that can read this repository — the same
+credentials `git clone` needs. An unauthenticated fetch fails with a 404, because GitHub
+returns 404 rather than 401 for assets it will not show you. One-time setup is enough;
+`swift package resolve` (and Xcode) then fetch and checksum-verify the binary automatically.
+
+The system frameworks and libraries the binary needs are already in `Package.swift`.
+
+### Building the binary locally (developer fallback)
+
+Runtime developers can build the binary from a checkout of the runtime
+(`~/Development/lingospeak-runtime` by default, or set `LINGOSPEAK_RUNTIME`) instead of
+downloading it:
 
 ```sh
 scripts/bootstrap.sh      # builds Frameworks/LingoSpeakCore.xcframework from the runtime
-swift package resolve
 ```
 
 `scripts/bootstrap.sh` runs the runtime's `scripts/build-xcframework.sh`, from any directory, and
-prints where the binary is and its size (about 350 MB: the whole runtime, with its on-device
-inference code, as one static library). The first build compiles the runtime in release mode and takes a while; later ones
-reuse the runtime's build. The system frameworks and libraries the binary needs are already in
-`Package.swift`; the build also lists them in `Frameworks/link-flags.txt`.
+prints where the binary is and its size. The first build compiles the runtime in release mode and takes a while; later ones
+reuse the runtime's build. The build also lists the needed system frameworks and libraries in
+`Frameworks/link-flags.txt`. This only takes effect if you point the `LingoSpeakCore` binary
+target back at `Frameworks/LingoSpeakCore.xcframework` in a local, uncommitted edit to
+`Package.swift`; the committed manifest always uses the downloaded release binary.
 
 Then depend on it from your app:
 
@@ -57,8 +74,9 @@ targets: [
 ]
 ```
 
-Releases will carry the binary as a URL with a checksum, so that the package resolves without the
-runtime checkout. Until then, `Frameworks/` is built by `scripts/bootstrap.sh` and is not in git.
+The release binary is built from the runtime at the commit recorded in the release notes;
+the runtime repository carries the same version tag (`v0.1.0`) at that commit. See
+[Releasing](#releasing) for how a release is cut.
 
 ## Quickstart
 
@@ -126,10 +144,26 @@ xcodebuild -project LingoSpeakDemo.xcodeproj -scheme LingoSpeakDemo \
     -derivedDataPath ~/Library/Caches/LingoSpeak/DerivedData build
 ```
 
+## Releasing
+
+Maintainers cut a release from a runtime checkout with `scripts/release.sh`. Because
+`Package.swift` must carry the zip's checksum at the tagged commit, the flow is two steps:
+
+1. Build and checksum only (publishes nothing): `scripts/release.sh --dry-run 0.1.0 out`.
+   This builds `out/LingoSpeakCore.xcframework.zip` from `LINGOSPEAK_RUNTIME` (default: the
+   sibling `../lingospeak-runtime`, else `~/Development/lingospeak-runtime`) and prints the
+   `Package.swift` binary-target snippet with the release URL and checksum.
+2. Put that snippet in `Package.swift`, merge to `main`, then publish the already-built zip:
+   `scripts/release.sh --publish-only out/LingoSpeakCore.xcframework.zip 0.1.0`.
+   This creates tag `v0.1.0` at the merged `main` commit and the GitHub release with the zip
+   attached in one step; the tag is lightweight. Tag the runtime repository `v0.1.0` at the
+   build commit the script recorded.
+   Publish promptly after merging: between the merge and step 2, `main` points at an asset
+   that does not exist yet (first release only; later releases can reuse a published zip).
+
 ## Tests
 
 ```sh
-scripts/bootstrap.sh
 swift test
 ```
 
@@ -141,6 +175,7 @@ check the lips against the sound play a few seconds of speech through the speake
 
 ## Status
 
-Version 0.1.0, macOS only. The binary is built from the runtime checkout rather than downloaded;
-releases will carry it as a URL with a checksum. iOS 17 is declared, but the binary has no iOS slices
-yet, so iOS builds do not link.
+Version 0.1.0, macOS only. The binary is downloaded from this repository's `v0.1.0` release as a
+remote binary target with a checksum, so consumers need no runtime checkout (see Install for
+the authenticated-fetch requirement on this private repository). iOS 17 is declared, but the
+binary has no iOS slices yet (macOS slices only), so iOS builds do not link.
