@@ -11,7 +11,8 @@ her lips in sync with her voice.
   Animation layer.
 
 The package wraps the LingoSpeak runtime's C library, `LingoSpeakCore.xcframework`: one static
-library (arm64 and x86_64) with its header and module map.
+library per platform (macOS arm64 and x86_64, iOS arm64 device, iOS arm64 and x86_64 simulator)
+with its header and module map.
 
 ## Requirements
 
@@ -20,20 +21,20 @@ library (arm64 and x86_64) with its header and module map.
 - A LingoSpeak API key or runtime token for the avatar library and metering.
 - The voice models in `~/Library/Application Support/LingoSpeak/models` for `VoiceAgent`.
 
-iOS 17 is declared in the manifest, but the runtime binary has no iOS slices yet, so iOS builds do
-not link. They come in a later release.
+iOS 17 or later is supported by the binary's iOS device and simulator slices. The voice agent
+surface is macOS only; on iOS, use the engine surface.
 
 ## Install
 
 The runtime binary is a remote binary target in `Package.swift` (a URL with a checksum), so
-no runtime checkout is needed to get it. Version 0.1.0's
-`LingoSpeakCore.xcframework.zip` (about 97 MB zipped; about 350 MB unpacked: the whole
-runtime, with its on-device inference code, as one static library) is published in two
+no runtime checkout is needed to get it. Version 0.2.0's
+`LingoSpeakCore.xcframework.zip` (about 143 MB zipped; about 504 MB unpacked: the whole
+runtime, with its on-device inference code, as static libraries per platform) is published in two
 places with identical bytes:
 
 - the public mirror `Package.swift` points at:
-  `https://pub-17189915983c46f9a0dc3af5bccb7eac.r2.dev/releases/v0.1.0/LingoSpeakCore.xcframework.zip`
-- release `v0.1.0` of this repository, as the same-named asset.
+  `https://pub-17189915983c46f9a0dc3af5bccb7eac.r2.dev/releases/v0.2.0/LingoSpeakCore.xcframework.zip`
+- release `v0.2.0` of this repository, as the same-named asset.
 
 SwiftPM downloads the binary from the public mirror unauthenticated and verifies the
 checksum from `Package.swift`; no GitHub authentication is needed for the binary. This
@@ -42,7 +43,7 @@ the package source. The mirror exists because SwiftPM's fetch of the private Git
 release asset returned 404 in testing (`swift build` and
 `xcodebuild -resolvePackageDependencies`, even with a `gh` git credential helper or a
 `~/.netrc` token), while the mirror fetch returned the identical zip (sha256
-`1e5929ec7ed3296f6fdaa5d879ed9cc40c5f51752c2ba4e056b1d64d55080dc2`, matching
+`913a536a290f70f7fbc98794737f9f1a074e894496b49dcd0d882c6797ca0a94`, matching
 `Package.swift`).
 
 Fallback only: the GitHub copy can also be downloaded with `gh`, verified against the
@@ -50,7 +51,7 @@ checksum in `Package.swift`, unzipped into `Frameworks/`, and used through the
 local-build fallback below:
 
 ```sh
-gh release download v0.1.0 --repo LingoSpeak/lingospeak-swift \
+gh release download v0.2.0 --repo LingoSpeak/lingospeak-swift \
   --pattern LingoSpeakCore.xcframework.zip --dir /tmp/lingospeak-release
 shasum -a 256 /tmp/lingospeak-release/LingoSpeakCore.xcframework.zip   # must match Package.swift
 ```
@@ -78,7 +79,7 @@ Then depend on it from your app:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/LingoSpeak/lingospeak-swift.git", from: "0.1.0"),
+    .package(url: "https://github.com/LingoSpeak/lingospeak-swift.git", from: "0.2.0"),
 ],
 targets: [
     .executableTarget(
@@ -92,7 +93,7 @@ targets: [
 ```
 
 The release binary is built from the runtime at the commit recorded in the release notes;
-the runtime repository carries the same version tag (`v0.1.0`) at that commit. See
+the runtime repository carries the same version tag (`v0.2.0`) at that commit. See
 [Releasing](#releasing) for how a release is cut.
 
 ## Quickstart
@@ -175,18 +176,18 @@ non-secret `LSW_DOWNLOADS_R2_ENDPOINT` (the account's
 `https://<account-id>.r2.cloudflarestorage.com` S3 endpoint) via Fort, never committed;
 the script uploads with the `aws` cli over the S3 API and never prints the credentials.
 
-1. Build and checksum only (publishes nothing): `scripts/release.sh --dry-run 0.1.0 out`.
+1. Build and checksum only (publishes nothing): `scripts/release.sh --dry-run 0.2.0 out`.
    This builds `out/LingoSpeakCore.xcframework.zip` from `LINGOSPEAK_RUNTIME` (default: the
    sibling `../lingospeak-runtime`, else `~/Development/lingospeak-runtime`) and prints the
    `Package.swift` binary-target snippet (mirror URL when `MIRROR_BASE_URL` is set, else
    the GitHub release URL) with the checksum.
 2. Put that snippet in `Package.swift`, merge to `main`, then publish the already-built zip:
-   `scripts/release.sh --publish-only out/LingoSpeakCore.xcframework.zip 0.1.0`.
+   `scripts/release.sh --publish-only out/LingoSpeakCore.xcframework.zip 0.2.0`.
    With `MIRROR_BASE_URL` set this uploads the zip to the mirror first (`aws s3 cp` to
-   `s3://lingospeak-downloads/releases/v0.1.0/...` at `LSW_DOWNLOADS_R2_ENDPOINT`), then
-   creates tag `v0.1.0` at the merged `main` commit and the GitHub
+   `s3://lingospeak-downloads/releases/v0.2.0/...` at `LSW_DOWNLOADS_R2_ENDPOINT`), then
+   creates tag `v0.2.0` at the merged `main` commit and the GitHub
    release with the zip attached in one step; the tag is lightweight. Tag the runtime
-   repository `v0.1.0` at the build commit the script recorded.
+   repository `v0.2.0` at the build commit the script recorded.
    Publish promptly after merging: between the merge and step 2, `main` points at a mirror
    URL whose object does not exist yet (first release only; later releases can reuse a
    published zip).
@@ -205,8 +206,7 @@ check the lips against the sound play a few seconds of speech through the speake
 
 ## Status
 
-Version 0.1.0, macOS only. The binary is a remote binary target with a checksum, fetched by
-SwiftPM from a public mirror (identical copy on this repository's `v0.1.0` release), so
+Version 0.2.0, macOS and iOS. The binary is a remote binary target with a checksum, fetched by
+SwiftPM from a public mirror (identical copy on this repository's `v0.2.0` release), so
 consumers need no runtime checkout and no GitHub authentication for the binary; see Install.
-iOS 17 is declared, but the binary has no iOS slices yet (macOS slices only), so iOS builds
-do not link.
+The iOS slices cover device and simulator; the voice agent surface remains macOS only.
