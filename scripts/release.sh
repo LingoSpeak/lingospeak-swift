@@ -98,11 +98,17 @@ publish() {
 }
 
 check_zip() {
-  # $1 = zip; fails unless it contains the xcframework and a universal macOS library.
-  unzip -l "$1" | grep -q "$NAME.xcframework/Info.plist" || {
-    echo "error: $1 does not contain $NAME.xcframework/Info.plist" >&2
-    exit 1
-  }
+  # $1 = zip; fails unless it contains the xcframework. The listing is captured first:
+  # piping it into grep -q under pipefail races the producer's SIGPIPE.
+  local listing
+  listing="$(unzip -l "$1")"
+  case "$listing" in
+    *"$NAME.xcframework/Info.plist"*) ;;
+    *)
+      echo "error: $1 does not contain $NAME.xcframework/Info.plist" >&2
+      exit 1
+      ;;
+  esac
 }
 
 DRY_RUN=0
@@ -219,7 +225,8 @@ if [ ! -d "$FRAMEWORK" ]; then
   echo "error: the runtime build did not produce $FRAMEWORK" >&2
   exit 1
 fi
-LIB="$(find "$FRAMEWORK" -name "lib$NAME.a" -type f | head -n 1)"
+LIB_ALL="$(find "$FRAMEWORK" -name "lib$NAME.a" -type f)"
+IFS= read -r LIB <<<"$LIB_ALL"
 ARCHS="$(lipo -archs "$LIB")"
 echo "library: $LIB ($ARCHS)"
 case " $ARCHS " in
