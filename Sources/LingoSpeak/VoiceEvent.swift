@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 
 /// Something that happened in a voice conversation, in the order it happened.
@@ -143,3 +144,4 @@ public struct TurnTimeline: Sendable, Codable, Equatable {
         reply = try container.decodeIfPresent(String.self, forKey: .reply) ?? ""
     }
 }
+#endif
