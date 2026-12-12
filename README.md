@@ -169,8 +169,11 @@ Maintainers cut a release from a runtime checkout with `scripts/release.sh`. Bec
 Dual publish: every release zip goes both to the GitHub release and to the public mirror
 (bucket `lingospeak-downloads`, public base URL in `Package.swift`), because SwiftPM
 cannot fetch the private GitHub asset unauthenticated. Set `MIRROR_BASE_URL` to that
-base URL and give the operator's shell Cloudflare credentials (`CLOUDFLARE_API_TOKEN`,
-`CLOUDFLARE_ACCOUNT_ID`; via Fort in this project, never committed).
+base URL and give the operator's shell the bucket-scoped R2 credentials
+(`LSW_DOWNLOADS_R2_ACCESS_KEY_ID`, `LSW_DOWNLOADS_R2_SECRET_ACCESS_KEY`) and the
+non-secret `LSW_DOWNLOADS_R2_ENDPOINT` (the account's
+`https://<account-id>.r2.cloudflarestorage.com` S3 endpoint) via Fort, never committed;
+the script uploads with the `aws` cli over the S3 API and never prints the credentials.
 
 1. Build and checksum only (publishes nothing): `scripts/release.sh --dry-run 0.1.0 out`.
    This builds `out/LingoSpeakCore.xcframework.zip` from `LINGOSPEAK_RUNTIME` (default: the
@@ -179,8 +182,9 @@ base URL and give the operator's shell Cloudflare credentials (`CLOUDFLARE_API_T
    the GitHub release URL) with the checksum.
 2. Put that snippet in `Package.swift`, merge to `main`, then publish the already-built zip:
    `scripts/release.sh --publish-only out/LingoSpeakCore.xcframework.zip 0.1.0`.
-   With `MIRROR_BASE_URL` set this uploads the zip to the mirror first (`wrangler r2 object
-   put --remote`), then creates tag `v0.1.0` at the merged `main` commit and the GitHub
+   With `MIRROR_BASE_URL` set this uploads the zip to the mirror first (`aws s3 cp` to
+   `s3://lingospeak-downloads/releases/v0.1.0/...` at `LSW_DOWNLOADS_R2_ENDPOINT`), then
+   creates tag `v0.1.0` at the merged `main` commit and the GitHub
    release with the zip attached in one step; the tag is lightweight. Tag the runtime
    repository `v0.1.0` at the build commit the script recorded.
    Publish promptly after merging: between the merge and step 2, `main` points at a mirror
