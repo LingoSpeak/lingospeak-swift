@@ -15,7 +15,9 @@ library (arm64 and x86_64) with its header and module map.
 
 ## Requirements
 
-- macOS 14 or later, on Apple silicon.
+- macOS 14 or later. The shipped binary is universal (arm64 and x86_64); the engine's default
+  visual compute uses the Neural Engine, so on a Mac without one set
+  `EngineOptions.visualCompute` to `.cpuOnly` or `.cpuAndGPU`.
 - Xcode 27, or a Swift 6.x toolchain.
 - A LingoSpeak API key or runtime token for the avatar library and metering.
 - The voice models in `~/Library/Application Support/LingoSpeak/models` for `VoiceAgent`.
@@ -146,13 +148,35 @@ microphone, and the demo). Build it in Xcode with Product > Build Documentation,
 
 ```sh
 xcodebuild docbuild -scheme LingoSpeak -destination 'platform=macOS'
+xcodebuild docbuild -scheme LingoSpeakUI -destination 'platform=macOS'
 ```
+
+`LingoSpeakUI` has its own catalog, with `AvatarView` as its topic.
 
 ## Demo
 
 `Examples/LingoSpeakDemo` is a macOS app: it fetches Maria, shows her with a frame rate overlay, and
 talks with you through the microphone. Its project is generated with XcodeGen from `project.yml`
-and built with `xcodebuild`:
+and built with `xcodebuild`.
+
+To run it you also need:
+
+- XcodeGen (`xcodegen`), to generate the project; the `.xcodeproj` is not committed.
+- Maria's package and the shared encoder beside it:
+  `~/Library/Application Support/LingoSpeak/packages/maria.lsavatar` and
+  `feathertalk-encoder.lsres` in the same folder. The demo is sandboxed and reads the real
+  `~/Library/Application Support/LingoSpeak` through a read-only entitlement exception,
+  passing those paths to the SDK explicitly.
+- The voice models in `~/Library/Application Support/LingoSpeak/models`, the folder
+  `VoiceAgent` loads by default.
+- A credential: an `ls_` API key or an `lst_` runtime token, set in the demo's Settings sheet
+  (kept in the keychain) or with `LINGOSPEAK_API_KEY` in the environment, which wins over the
+  keychain. It covers the avatar library, downloads and metering; without one the demo still
+  opens the local Maria with metering off, but cannot list or download avatars.
+- Microphone permission, or a WAV file instead of the microphone. The demo's Info.plist
+  already carries `NSMicrophoneUsageDescription`, so pressing the microphone button asks for
+  permission. Launching with `--input-wav <file>` plays that file as the user's voice and
+  never starts the microphone.
 
 ```sh
 cd Examples/LingoSpeakDemo
