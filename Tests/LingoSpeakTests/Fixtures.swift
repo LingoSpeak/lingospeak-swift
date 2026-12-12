@@ -8,8 +8,16 @@ import XCTest
 /// not installed on this machine is skipped, never failed.
 enum Fixtures {
     /// `~/Library/Application Support/LingoSpeak`, where the runtime keeps packages and models.
-    static let dataFolder = FileManager.default.homeDirectoryForCurrentUser
-        .appending(path: "Library/Application Support/LingoSpeak", directoryHint: .isDirectory)
+    /// On iOS there is no home-directory API, so the folder is rooted in the temporary directory
+    /// instead: nothing is installed there, and the tests that need it skip, as they do for any
+    /// missing input.
+    #if os(macOS)
+        static let dataFolder = FileManager.default.homeDirectoryForCurrentUser
+            .appending(path: "Library/Application Support/LingoSpeak", directoryHint: .isDirectory)
+    #else
+        static let dataFolder = FileManager.default.temporaryDirectory
+            .appending(path: "Library/Application Support/LingoSpeak", directoryHint: .isDirectory)
+    #endif
 
     /// Maria's avatar package.
     static let maria = dataFolder.appending(path: "packages/maria.lsavatar")
