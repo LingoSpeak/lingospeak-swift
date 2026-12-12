@@ -69,9 +69,10 @@ write_notes() {
     else
       echo "- Runtime build commit: recorded at build time (see the release PR)."
     fi
-    echo "- This repository is private: SwiftPM consumers must have authenticated"
-    echo "  github.com access (for example \`gh auth setup-git\`) for the artifact"
-    echo "  fetch to succeed; an unauthenticated request gets a 404."
+    echo "- This repository is private: SwiftPM's own artifact fetch gets a 404 even"
+    echo "  with git credentials or a ~/.netrc token configured (tested). Download"
+    echo "  the asset with gh and verify it against the Package.swift checksum;"
+    echo "  see the README Install section."
   }
 }
 
