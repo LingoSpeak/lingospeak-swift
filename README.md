@@ -252,6 +252,11 @@ the script uploads with the `aws` cli over the S3 API and never prints the crede
 swift test
 ```
 
+Setting `LINGOSPEAK_EVAL_SNAPSHOT_PATH` makes the snapshot test also write its JSONL evaluation
+snapshot there: one line for the versions and core binary checksum, one for the engine stats,
+one per voice timeline, and one per pulled frame stamped with the host's monotonic clock.
+Values that were not measured are omitted from the snapshot, never written as zero.
+
 No test uses the microphone. Tests whose inputs are not installed on the machine are skipped:
 Maria's package (`~/Library/Application Support/LingoSpeak/packages/maria.lsavatar` and the
 shared encoder beside it), the recorded sentence the voice agent test answers, and the default voice
