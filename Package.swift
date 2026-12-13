@@ -38,6 +38,7 @@ let package = Package(
                 .linkedFramework("ImageIO"),
                 .linkedFramework("Metal"),
                 .linkedFramework("MetalKit"),
+                .linkedFramework("Security"),
                 .linkedLibrary("c++"),
                 .linkedLibrary("iconv"),
                 .linkedLibrary("objc"),
