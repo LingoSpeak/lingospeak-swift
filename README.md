@@ -7,12 +7,9 @@ her lips in sync with her voice.
 - **`LingoSpeak`**: the avatar engine (audio in, 512 x 512 frames out at 25 fps, each frame with the
   40 ms of audio it shows), the voice agent (microphone, transcription, a local language model and
   speech, with barge-in), the avatar library and metering.
-- **`LingoSpeakUI`**: `AvatarView`, a SwiftUI view that draws an engine's frames into a Core
-  Animation layer.
+- **`LingoSpeakUI`**: `AvatarView`, a view that draws an engine's frames for display in an app.
 
-The package wraps the LingoSpeak runtime's C library, `LingoSpeakCore.xcframework`: one static
-library per platform (macOS arm64 and x86_64, iOS arm64 device, iOS arm64 and x86_64 simulator)
-with its header and module map.
+The package includes the on-device runtime for macOS and iOS, for both device and simulator.
 
 ## Requirements
 
