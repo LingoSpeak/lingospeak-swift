@@ -132,7 +132,7 @@ write_notes() {
     echo
     echo "- Asset: \`$ZIP_NAME\` ($size bytes, sha256 \`$2\`), consumed by the remote"
     echo "  binaryTarget in \`Package.swift\` at this tag."
-    echo "- macOS 14 minimum; one universal library (arm64 and x86_64, macOS slices only)."
+    echo "- macOS 14 and iOS 17 minimums; the XCFramework carries macOS universal (arm64 and x86_64) plus iOS device (arm64) and simulator (arm64 and x86_64) slices, avatar-only on iOS; the voice agent remains macOS-only."
     echo "- Swift tag target: \`$4\`"
     if [ -n "$3" ]; then
       echo "- Runtime build commit: \`$3\`, tagged \`$TAG_NAME\` in the runtime"
