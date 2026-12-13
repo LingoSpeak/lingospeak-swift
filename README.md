@@ -105,7 +105,7 @@ import LingoSpeak
 import LingoSpeakUI
 import SwiftUI
 
-LingoSpeak.setCredential("lst_...")   // a runtime token from your server, or LINGOSPEAK_API_KEY
+LingoSpeak.setCredential("lst_...")   // short-lived token from your server; see Getting Started
 
 let maria = try AvatarPackage(url: try await Avatars.fetch(id: "maria"))
 let engine = try await AvatarEngine.open(maria)

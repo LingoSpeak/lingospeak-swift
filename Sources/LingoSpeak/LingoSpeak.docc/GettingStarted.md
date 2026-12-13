@@ -58,12 +58,40 @@ set `EngineOptions.visualCompute` to ``ComputeUnits/cpuOnly`` or ``ComputeUnits/
 
 ### Set the credential
 
-The avatar library, downloads and metering need a credential. During development, use your API
-key; a shipped app should get a short-lived runtime token from its own server instead, and never
-hold the API key.
+The avatar library, downloads and metering need a credential.
+
+During development, set `LINGOSPEAK_API_KEY` in the environment and you are done. That fallback
+is development-only: it is only as secret as the shell it runs in, so never ship it.
+
+A shipped app never holds the API key (`ls_...`): anyone can extract it from the app binary and
+spend against the account. Instead, the app's own server mints a short-lived runtime token
+(`lst_...`) for the signed-in user — the server holds the API key and requests a token from the
+service — and the app persists that token in the keychain with ``KeychainCredentialStore``.
+Store a freshly minted token with ``LingoSpeak/saveCredential(_:to:)``, and at launch, before
+anything talks to the service, load it with ``LingoSpeak/loadCredential(from:)``, which calls
+``LingoSpeak/setCredential(_:)`` for you:
 
 ```swift
-LingoSpeak.setCredential("lst_...")       // or set LINGOSPEAK_API_KEY in the environment
+let store = KeychainCredentialStore()          // service ai.lingospeak.sdk, account credential
+
+try LingoSpeak.loadCredential(from: store)     // at launch; nil when nothing is stored yet
+
+// after your server mints a token:
+try LingoSpeak.saveCredential("lst_...", to: store)
+try LingoSpeak.loadCredential(from: store)
+
+// at sign-out:
+try LingoSpeak.clearCredential(from: store)    // removes the stored token and clears the runtime's
+```
+
+The store's service and account are injectable, so one app can keep a credential per environment
+or per account: `KeychainCredentialStore(service: "ai.lingospeak.sdk-dev", account: "credential")`.
+``LingoSpeak/clearCredential(from:)`` also clears the runtime's credential, so the
+`LINGOSPEAK_API_KEY` fallback applies again — that fallback is for development, never a shipped
+app.
+
+```swift
+LingoSpeak.setCredential("lst_...")
 let account = try await LingoSpeak.account()
 print(account.organization.name, account.plan.name, account.balanceCredits)
 ```
