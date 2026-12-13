@@ -1,4 +1,5 @@
 import Foundation
+import LingoSpeak
 import Observation
 
 /// The choices of the settings sheet.
@@ -37,6 +38,11 @@ final class DemoSettings {
     }
 
     static let defaultVoice = "af_heart"
+
+    /// The SDK keychain store for the demo's API key. The service and account are the ones the
+    /// demo's earlier private keychain store used, so keys already stored on this Mac carry over.
+    static let credentialStore = KeychainCredentialStore(
+        service: "ai.lingospeak.demo", account: "api-key")
 
     /// The English voices of the speech model.
     static let voices: [String] = [
@@ -77,7 +83,16 @@ final class DemoSettings {
         voice = Self.voices.contains(storedVoice) ? storedVoice : Self.defaultVoice
         stack = defaults.string(forKey: Keys.stack).flatMap(Stack.init(rawValue:)) ?? .standard
         persona = defaults.string(forKey: Keys.persona) ?? ""
-        hasStoredKey = usesKeychain && KeychainStore.hasKey()
+        if usesKeychain {
+            // The SDK has no attributes-only has-key check, so loading decides it; this also
+            // sets the stored credential with the runtime at launch. When the environment
+            // wins, `applyCredential` clears it again before anything talks to the service.
+            do {
+                hasStoredKey = try LingoSpeak.loadCredential(from: Self.credentialStore) != nil
+            } catch {
+                hasStoredKey = false
+            }
+        }
     }
 
     /// The persona to pass to the SDK, or `nil` for its default.
@@ -100,7 +115,7 @@ final class DemoSettings {
     func storedKey() -> String? {
         guard usesKeychain else { return nil }
         do {
-            return try KeychainStore.readKey()
+            return try LingoSpeak.loadCredential(from: Self.credentialStore)
         } catch {
             keyMessage = error.localizedDescription
             return nil
@@ -119,7 +134,7 @@ final class DemoSettings {
             return
         }
         do {
-            try KeychainStore.saveKey(trimmed)
+            try LingoSpeak.saveCredential(trimmed, to: Self.credentialStore)
             hasStoredKey = true
             keyMessage = "The key is stored in the keychain."
         } catch {
@@ -131,7 +146,7 @@ final class DemoSettings {
     func removeKey() {
         guard usesKeychain else { return }
         do {
-            try KeychainStore.deleteKey()
+            try LingoSpeak.clearCredential(from: Self.credentialStore)
             hasStoredKey = false
             keyMessage = "The key was removed from the keychain."
         } catch {
