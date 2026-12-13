@@ -42,6 +42,61 @@ public enum LingoSpeak {
         }
     }
 
+    /// Stores `credential` in `store`, replacing the one stored there.
+    ///
+    /// This only persists the credential; ``loadCredential(from:)`` (or ``setCredential(_:)``)
+    /// makes it the credential the runtime uses. A shipped app stores the short-lived runtime
+    /// token (`lst_...`) its own server minted, never the API key.
+    ///
+    /// - Parameters:
+    ///   - credential: The credential to store.
+    ///   - store: Where to keep it. The default is a ``KeychainCredentialStore`` with the
+    ///     service `ai.lingospeak.sdk` and the account `credential`.
+    /// - Throws: ``CredentialStoreError`` when a ``KeychainCredentialStore`` cannot store it.
+    public static func saveCredential(
+        _ credential: String, to store: CredentialStore = KeychainCredentialStore()
+    ) throws {
+        try store.save(credential)
+    }
+
+    /// Loads the credential stored in `store` and sets it with ``setCredential(_:)``.
+    ///
+    /// Call this at launch, before the avatar library or an engine is used. When nothing is
+    /// stored, it returns `nil` and leaves the current credential untouched, so the
+    /// `LINGOSPEAK_API_KEY` environment fallback still applies in development.
+    ///
+    /// - Parameter store: Where the credential is kept. The default is a
+    ///   ``KeychainCredentialStore`` with the service `ai.lingospeak.sdk` and the account
+    ///   `credential`.
+    /// - Returns: The stored credential, or `nil` when there is none.
+    /// - Throws: ``CredentialStoreError`` when a ``KeychainCredentialStore`` cannot read it.
+    public static func loadCredential(
+        from store: CredentialStore = KeychainCredentialStore()
+    ) throws -> String? {
+        let credential = try store.read()
+        if let credential, !credential.isEmpty {
+            setCredential(credential)
+        }
+        return credential
+    }
+
+    /// Removes the credential stored in `store` and clears the current credential.
+    ///
+    /// Clearing also clears what ``setCredential(_:)`` set, so the `LINGOSPEAK_API_KEY`
+    /// environment fallback applies again. Removing a credential that is not there is not an
+    /// error.
+    ///
+    /// - Parameter store: Where the credential is kept. The default is a
+    ///   ``KeychainCredentialStore`` with the service `ai.lingospeak.sdk` and the account
+    ///   `credential`.
+    /// - Throws: ``CredentialStoreError`` when a ``KeychainCredentialStore`` cannot remove it.
+    public static func clearCredential(
+        from store: CredentialStore = KeychainCredentialStore()
+    ) throws {
+        try store.delete()
+        setCredential(nil)
+    }
+
     /// The account of the credential: its organization, plan, balance and limits.
     ///
     /// This calls the service (`GET /v1/me`) on a background queue.
