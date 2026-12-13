@@ -63,6 +63,12 @@ The avatar library, downloads and metering need a credential.
 During development, set `LINGOSPEAK_API_KEY` in the environment and you are done. That fallback
 is development-only: it is only as secret as the shell it runs in, so never ship it.
 
+> **Release note:** ``KeychainCredentialStore``, ``LingoSpeak/saveCredential(_:to:)``,
+> ``LingoSpeak/loadCredential(from:)`` and ``LingoSpeak/clearCredential(from:)`` are available on
+> main, included in next release (not in 0.2.0). If you pin version 0.2.0, do not copy the keychain
+> sample below — it will not compile against 0.2.0. Use ``LingoSpeak/setCredential(_:)`` instead
+> (shown after the sample).
+
 A shipped app never holds the API key (`ls_...`): anyone can extract it from the app binary and
 spend against the account. Instead, the app's own server mints a short-lived runtime token
 (`lst_...`) for the signed-in user — the server holds the API key and requests a token from the
@@ -156,6 +162,25 @@ A ``VoiceAgent`` does this for you.
 
 ``VoiceAgent`` listens, transcribes, answers and speaks through the avatar. Its voice models live in
 `~/Library/Application Support/LingoSpeak/models`.
+
+#### Install the voice models first
+
+The voice models must be installed before the first `agent.start()`; they are not part of the
+package, and the Swift SDK has no in-SDK model installer yet. Install the runtime CLI from the
+sibling runtime repository — its [README](https://github.com/LingoSpeak/lingospeak-runtime/blob/main/README.md)
+describes the CLI, and its [docs/VOICE.md](https://github.com/LingoSpeak/lingospeak-runtime/blob/main/docs/VOICE.md)
+describes the voice stacks and the model catalogue — then pull the default models:
+
+```sh
+cargo install --path crates/lingospeak-cli   # in a runtime checkout; puts `lingospeak` on your PATH
+lingospeak models pull default                # installs the default voice models (checksums checked)
+ls ~/Library/Application\ Support/LingoSpeak/models   # verify the models are there
+```
+
+The default preset downloads about 3.3 GB, plus unpacking and checksum checking. How long that
+takes depends on your connection; it is a one-time install, and re-running
+`lingospeak models pull default` keeps files that are already right. If you set
+``VoiceAgent/Config/modelsDirectory``, point it at the folder the pull installed into.
 
 ```swift
 let agent = VoiceAgent(avatar: engine)

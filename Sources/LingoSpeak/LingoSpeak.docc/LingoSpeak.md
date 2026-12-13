@@ -23,6 +23,8 @@ LingoSpeak.setCredential("ls_...")
 let maria = try AvatarPackage(url: try await Avatars.fetch(id: "maria"))
 let engine = try await AvatarEngine.open(maria)
 let agent = VoiceAgent(avatar: engine)
+// Pre-install the voice models first (`lingospeak models pull default` from the runtime CLI;
+// see the Getting Started article) — the Swift SDK has no in-SDK model installer yet.
 try await agent.start()
 
 // In a SwiftUI body:

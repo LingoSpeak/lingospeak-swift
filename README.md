@@ -21,7 +21,16 @@ with its header and module map.
   `EngineOptions.visualCompute` to `.cpuOnly` or `.cpuAndGPU`.
 - Xcode 27, or a Swift 6.x toolchain.
 - A LingoSpeak API key or runtime token for the avatar library and metering.
-- The voice models in `~/Library/Application Support/LingoSpeak/models` for `VoiceAgent`.
+- The voice models for `VoiceAgent`, pre-installed in
+  `~/Library/Application Support/LingoSpeak/models` before the first `agent.start()`. The Swift
+  SDK has no in-SDK model installer yet: install the runtime CLI from the runtime repository
+  (`cargo install --path crates/lingospeak-cli`; see its
+  [README](https://github.com/LingoSpeak/lingospeak-runtime/blob/main/README.md) and
+  [docs/VOICE.md](https://github.com/LingoSpeak/lingospeak-runtime/blob/main/docs/VOICE.md)),
+  then run `lingospeak models pull default` (about 3.3 GB to download, plus unpacking and
+  checksum checking; how long it takes depends on your connection, and re-running it keeps files
+  that are already correct). Verify the result with
+  `ls ~/Library/Application\ Support/LingoSpeak/models`. See [Quickstart](#quickstart) below.
 
 iOS 17 or later is supported by the binary's iOS device and simulator slices. The voice agent
 surface is macOS only; on iOS, use the engine surface.
@@ -100,6 +109,24 @@ the runtime repository carries the same version tag (`v0.2.0`) at that commit. S
 
 ## Quickstart
 
+Before the first `agent.start()`, install the voice models. The Swift SDK has no in-SDK model
+installer yet, so install the runtime CLI from the sibling runtime repository (its
+[README](https://github.com/LingoSpeak/lingospeak-runtime/blob/main/README.md) describes the CLI,
+and [docs/VOICE.md](https://github.com/LingoSpeak/lingospeak-runtime/blob/main/docs/VOICE.md)
+describes the voice stacks and the model catalogue), then pull the default models:
+
+```sh
+cargo install --path crates/lingospeak-cli   # in a runtime checkout; puts `lingospeak` on your PATH
+lingospeak models pull default                # installs the default voice models (checksums checked)
+ls ~/Library/Application\ Support/LingoSpeak/models   # verify the models are there
+```
+
+The default preset downloads about 3.3 GB, plus unpacking and checksum checking. How long that
+takes depends on your connection; it is a one-time install, and re-running
+`lingospeak models pull default` keeps files that are already right. `VoiceAgent` loads the models
+from `~/Library/Application\ Support/LingoSpeak/models` by default (or from
+`VoiceAgent.Config.modelsDirectory`, if you set one).
+
 ```swift
 import LingoSpeak
 import LingoSpeakUI
@@ -169,11 +196,17 @@ To run it you also need:
   `~/Library/Application Support/LingoSpeak` through a read-only entitlement exception,
   passing those paths to the SDK explicitly.
 - The voice models in `~/Library/Application Support/LingoSpeak/models`, the folder
-  `VoiceAgent` loads by default.
+  `VoiceAgent` loads by default. If they are not there yet, install them before running the
+  demo, as in [Quickstart](#quickstart): `lingospeak models pull default` from the runtime CLI
+  (about 3.3 GB; the Swift SDK has no in-SDK model installer yet).
 - A credential: an `ls_` API key or an `lst_` runtime token, set in the demo's Settings sheet
   (kept in the keychain) or with `LINGOSPEAK_API_KEY` in the environment, which wins over the
   keychain. It covers the avatar library, downloads and metering; without one the demo still
-  opens the local Maria with metering off, but cannot list or download avatars.
+  opens the local Maria with metering off, but cannot list or download avatars. The demo on
+  `main` keeps the credential with `KeychainCredentialStore` and
+  `LingoSpeak.saveCredential(_:to:)` / `loadCredential(from:)` / `clearCredential(from:)`: those
+  APIs are available on main, included in next release (not in 0.2.0), so an app pinning 0.2.0
+  should use `LingoSpeak.setCredential(_:)` instead.
 - Microphone permission, or a WAV file instead of the microphone. The demo's Info.plist
   already carries `NSMicrophoneUsageDescription`, so pressing the microphone button asks for
   permission. Launching with `--input-wav <file>` plays that file as the user's voice and
@@ -230,7 +263,9 @@ check the lips against the sound play a few seconds of speech through the speake
 
 ## Status
 
-Version 0.2.0, macOS and iOS. The binary is a remote binary target with a checksum, fetched by
+Version 0.2.0, macOS and iOS. Note: the runtime workspace version reported by `ls_version()` is
+0.1.0 at this writing, so it does not match the SDK version yet; the runtime workspace
+versioning aligns at next tagged cut. The binary is a remote binary target with a checksum, fetched by
 SwiftPM from a public mirror (identical copy on this repository's `v0.2.0` release), so
 consumers need no runtime checkout and no GitHub authentication for the binary; see Install.
 The iOS slices cover device and simulator; the voice agent surface remains macOS only.
