@@ -263,6 +263,24 @@ shared encoder beside it), the recorded sentence the voice agent test answers, a
 models. The engine tests fall back to a generated tone when the recording is missing. The tests that
 check the lips against the sound play a few seconds of speech through the speakers.
 
+## Checks (run locally)
+
+This repository uses no GitHub Actions. Run every check locally before
+pushing or merging:
+
+```sh
+swift package resolve
+swift build
+swift test
+```
+
+Prerequisites: Xcode 27 or a Swift 6.x toolchain (`swift-tools-version
+6.0` in `Package.swift`). `swift package resolve` downloads
+`LingoSpeakCore` from the public mirror and SwiftPM verifies its
+checksum; this is the same path the former CI workflow proved on every
+change. Tests that need inputs not installed on the machine are
+skipped (see Tests above).
+
 ## Status
 
 Version 0.2.0, macOS and iOS. Note: the runtime workspace version reported by `ls_version()` is
