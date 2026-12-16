@@ -8,16 +8,33 @@ import XCTest
 /// not installed on this machine is skipped, never failed.
 enum Fixtures {
     /// `~/Library/Application Support/LingoSpeak`, where the runtime keeps packages and models.
-    /// On iOS there is no home-directory API, so the folder is rooted in the temporary directory
-    /// instead: nothing is installed there, and the tests that need it skip, as they do for any
-    /// missing input.
+    /// On iOS there is no home-directory API, so the folder is rooted in the process's home
+    /// directory (`$HOME`) instead: in the simulator that is the device's data folder, the same
+    /// root the runtime resolves its inputs under, so the package these tests open and the
+    /// encoder the engine loads come from the same place (rooting in the temporary directory
+    /// put them in different places, and the engine tests skipped in the simulator even with
+    /// every input installed). On a physical device the home is the test host's sandbox, where
+    /// nothing is installed, and the tests that need it skip, as they do for any missing input.
+    /// Without `$HOME` the folder falls back to the temporary directory.
     #if os(macOS)
         static let dataFolder = FileManager.default.homeDirectoryForCurrentUser
             .appending(path: "Library/Application Support/LingoSpeak", directoryHint: .isDirectory)
     #else
-        static let dataFolder = FileManager.default.temporaryDirectory
-            .appending(path: "Library/Application Support/LingoSpeak", directoryHint: .isDirectory)
+        static let dataFolder = resolveDataFolder(
+            homeDirectory: ProcessInfo.processInfo.environment["HOME"],
+            temporaryDirectory: FileManager.default.temporaryDirectory)
     #endif
+
+    /// The data folder under a home directory, or under the temporary directory when there
+    /// is no home.
+    static func resolveDataFolder(homeDirectory: String?, temporaryDirectory: URL) -> URL {
+        let root =
+            homeDirectory.flatMap {
+                $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true)
+            } ?? temporaryDirectory
+        return root.appending(
+            path: "Library/Application Support/LingoSpeak", directoryHint: .isDirectory)
+    }
 
     /// Maria's avatar package.
     static let maria = dataFolder.appending(path: "packages/maria.lsavatar")

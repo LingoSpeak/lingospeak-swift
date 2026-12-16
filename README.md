@@ -263,6 +263,24 @@ shared encoder beside it), the recorded sentence the voice agent test answers, a
 models. The engine tests fall back to a generated tone when the recording is missing. The tests that
 check the lips against the sound play a few seconds of speech through the speakers.
 
+The same suite also runs on a booted iOS simulator, which proves the iOS slice links and runs
+(the voice agent surface remains macOS-only, so its test is not compiled there):
+
+```sh
+xcrun simctl boot "iPhone 18 Pro"   # any installed iOS simulator
+xcodebuild test -scheme LingoSpeak-Package \
+  -destination 'platform=iOS Simulator,name=iPhone 18 Pro'
+```
+
+Xcode's simulator components must match the installed Xcode (`sudo xcodebuild -runFirstLaunch`
+when `xcodebuild` reports CoreSimulator is out of date; without them `simctl` stalls waiting for
+authorization and no simulator destinations are offered). In the simulator the tests look for
+Maria and the shared encoder under the simulator's home folder (`Library/Application Support/
+LingoSpeak/packages/` inside the simulator device's data folder), the root the runtime itself
+reads, so copying the host's `~/Library/Application Support/LingoSpeak` packages there makes the
+engine tests run on the simulator too. Where the inputs are not installed the engine and package
+tests skip, exactly as on macOS, and never fail for a missing input.
+
 ## Checks (run locally)
 
 This repository uses no GitHub Actions. Run every check locally before
@@ -283,7 +301,7 @@ skipped (see Tests above).
 
 ## Status
 
-Version 0.2.2, macOS and iOS. Note: the runtime workspace version reported by `ls_version()` is
+Version 0.2.3, macOS and iOS. Note: the runtime workspace version reported by `ls_version()` is
 0.1.0 at this writing, so it does not match the SDK version yet; the runtime workspace
 versioning aligns at next tagged cut. The binary is a remote binary target with a checksum, fetched by
 SwiftPM from a public mirror (identical copy on this repository's `v0.2.0` release), so
