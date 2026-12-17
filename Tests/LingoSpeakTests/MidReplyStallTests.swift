@@ -326,6 +326,20 @@ final class MidReplyStallTests: XCTestCase {
         XCTAssertNil(copier.blend(from, other, alpha: 0.5), "different sizes do not blend")
     }
 
+    /// Non-BGRA buffers refuse to blend: the byte loop indexes by stride at
+    /// 4 bytes per pixel, so a different pixel format returns nil instead of
+    /// mixing bytes at the wrong stride.
+    func testBlendRefusesNonBGRABuffers() throws {
+        let copier = FrameCopier()
+        let from = try filledBuffer(width: 4, height: 2, byte: 100)
+        var other: CVPixelBuffer?
+        let status = CVPixelBufferCreate(nil, 4, 2, kCVPixelFormatType_32ARGB, nil, &other)
+        XCTAssertEqual(status, kCVReturnSuccess)
+        let argb = try XCTUnwrap(other)
+        XCTAssertNil(copier.blend(from, argb, alpha: 0.5), "a non-BGRA destination does not blend")
+        XCTAssertNil(copier.blend(argb, from, alpha: 0.5), "a non-BGRA source does not blend")
+    }
+
     /// A frame for the playout state machines: a small picture and 40 ms of audio.
     private func syntheticFrame(audioTime: Double?, endsReply: Bool = false) throws -> AvatarFrame {
         var pixelBuffer: CVPixelBuffer?

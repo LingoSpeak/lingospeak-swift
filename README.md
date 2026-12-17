@@ -324,7 +324,7 @@ tools, not checks, and stay out of this list.
 
 ## Status
 
-Version 0.2.7, macOS and iOS. Note: the runtime workspace version reported by `ls_version()` is
+Version 0.2.8, macOS and iOS. Note: the runtime workspace version reported by `ls_version()` is
 0.1.0 at this writing, so it does not match the SDK version yet; the runtime workspace
 versioning aligns at next tagged cut. The binary is a remote binary target with a checksum, fetched by
 SwiftPM from a public mirror (identical copy on this repository's `v0.2.0` release), so

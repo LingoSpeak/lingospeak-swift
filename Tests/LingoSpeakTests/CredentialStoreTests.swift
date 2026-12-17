@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import XCTest
 
 @testable import LingoSpeak
@@ -73,6 +74,38 @@ final class CredentialStoreTests: XCTestCase {
         let store = InMemoryCredentialStore()
         XCTAssertNil(try LingoSpeak.loadCredential(from: store))
     }
+
+    #if os(iOS)
+        /// On iOS the saved credential is WhenUnlockedThisDeviceOnly, on the add
+        /// and on the update that replaces it, so it cannot migrate to another
+        /// device inside an encrypted backup. macOS neither returns nor honors
+        /// `kSecAttrAccessible` for generic passwords (verified: the attribute
+        /// is absent from returned attributes and matches every value), so this
+        /// proof runs in the iOS simulator suite only.
+        func testSavedCredentialIsThisDeviceOnlyOnIOS() throws {
+            let store = KeychainCredentialStore(
+                service: "ai.lingospeak.sdk.tests.\(UUID().uuidString)", account: "credential")
+            defer { try? store.delete() }
+
+            try store.save("lst_first")
+            try store.save("lst_second")
+            XCTAssertEqual(try store.read(), "lst_second")
+
+            let query: [CFString: Any] = [
+                kSecClass: kSecClassGenericPassword,
+                kSecAttrService: store.service,
+                kSecAttrAccount: store.account,
+                kSecReturnAttributes: true,
+                kSecMatchLimit: kSecMatchLimitOne,
+            ]
+            var result: CFTypeRef?
+            XCTAssertEqual(SecItemCopyMatching(query as CFDictionary, &result), errSecSuccess)
+            let attributes = try XCTUnwrap(result as? [CFString: Any])
+            XCTAssertEqual(
+                attributes[kSecAttrAccessible] as? String,
+                kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String)
+        }
+    #endif
 
     func testClearRemovesTheStoredCredential() throws {
         let store = InMemoryCredentialStore()
