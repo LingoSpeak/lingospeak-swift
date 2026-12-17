@@ -10,6 +10,7 @@ and cancels the subscription when it is removed. It shows pictures only: the sou
 frames is played by a `VoiceAgent`, or by the app.
 
 ```swift
+import LingoSpeak
 import LingoSpeakUI
 
 struct ContentView: View {

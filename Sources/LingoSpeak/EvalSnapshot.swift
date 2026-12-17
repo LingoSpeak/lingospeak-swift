@@ -44,6 +44,10 @@ public struct FramePullRecord: Sendable, Equatable {
     /// the player paced the frame.
     public var playoutSample: Double?
 
+    /// A record with the given values.
+    ///
+    /// Only `index` and `pullMonotonicNs` are required. The other fields default to `nil`,
+    /// or to `false` for `isSpeech` and `endsReply`.
     public init(
         index: Int,
         pullMonotonicNs: UInt64,
@@ -137,6 +141,8 @@ public struct EvalSnapshot: Sendable {
     /// One frame line per record, in the order given.
     public var frames: [FramePullRecord]
 
+    /// A snapshot with the given parts. Versions default to this package's and the linked
+    /// runtime's; the rest default to nothing recorded yet.
     public init(
         sdkVersion: String = LingoSpeak.version,
         runtimeVersion: String? = LingoSpeak.runtimeVersion,
@@ -155,6 +161,9 @@ public struct EvalSnapshot: Sendable {
     }
 
     #if os(macOS)
+        /// A snapshot with the given parts, including one timeline line per voice turn.
+        /// Versions default to this package's and the linked runtime's; the rest default to
+        /// nothing recorded yet.
         public init(
             sdkVersion: String = LingoSpeak.version,
             runtimeVersion: String? = LingoSpeak.runtimeVersion,

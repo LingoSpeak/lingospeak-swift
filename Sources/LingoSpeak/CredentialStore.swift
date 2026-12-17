@@ -26,6 +26,7 @@ public struct CredentialStoreError: Error, Equatable, Sendable {
     /// What the keychain was asked to do: `read`, `save` or `delete`.
     public let action: String
 
+    /// An error for the keychain call named by `action`, which failed with `status`.
     public init(status: OSStatus, action: String) {
         self.status = status
         self.action = action
@@ -33,6 +34,7 @@ public struct CredentialStoreError: Error, Equatable, Sendable {
 }
 
 extension CredentialStoreError: LocalizedError {
+    /// The keychain's reason for the failure, with the call that failed.
     public var errorDescription: String? {
         let reason = SecCopyErrorMessageString(status, nil) as String? ?? "status \(status)"
         return "The keychain could not \(action) the credential: \(reason)"
@@ -50,11 +52,17 @@ public struct KeychainCredentialStore: CredentialStore, Sendable {
     /// The keychain item's account.
     public let account: String
 
+    /// A store for the keychain item with the given `service` and `account`.
+    ///
+    /// The defaults are service `ai.lingospeak.sdk` and account `credential`.
     public init(service: String = "ai.lingospeak.sdk", account: String = "credential") {
         self.service = service
         self.account = account
     }
 
+    /// The stored credential, or `nil` when there is none.
+    ///
+    /// - Throws: ``CredentialStoreError`` when the keychain cannot be read.
     public func read() throws -> String? {
         var query = baseQuery
         query[kSecReturnData] = true
@@ -75,6 +83,9 @@ public struct KeychainCredentialStore: CredentialStore, Sendable {
         }
     }
 
+    /// Stores `credential`, replacing the one stored before.
+    ///
+    /// - Throws: ``CredentialStoreError`` when the keychain cannot be written.
     public func save(_ credential: String) throws {
         let data = Data(credential.utf8)
         // ThisDeviceOnly on both the update and the add, so a credential stored
@@ -101,6 +112,9 @@ public struct KeychainCredentialStore: CredentialStore, Sendable {
         }
     }
 
+    /// Removes the stored credential. Removing a credential that is not there is not an error.
+    ///
+    /// - Throws: ``CredentialStoreError`` when the keychain cannot be written.
     public func delete() throws {
         let status = SecItemDelete(baseQuery as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
