@@ -1,0 +1,83 @@
+# App-hosted iOS test setup: the minimal host app below exists only so the
+# package tests run inside an entitled app process on the iOS simulator
+# instead of inside Xcode's xctest agent, which has no keychain entitlement
+# there (every SecItem* call returns errSecMissingEntitlement, so the
+# credential-store accessibility proof can only skip). The host is test-only:
+# it is not a package product and consumers never build it.
+#
+# The project is generated from this file and is not committed (the root
+# .gitignore already excludes *.xcodeproj, as for the demo). The test target
+# compiles the package's own test sources (../LingoSpeakTests), unchanged, so
+# `swift test` on macOS and the package build for consumers are unaffected.
+name: LingoSpeakTestHost
+
+options:
+  bundleIdPrefix: ai.lingospeak
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+
+packages:
+  LingoSpeak:
+    path: ../..
+
+settings:
+  base:
+    IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+    SWIFT_VERSION: "6.0"
+    # Ad-hoc signature, as for the demo: the host runs on a simulator
+    # without a developer account, and the signature is what embeds the
+    # entitlements file into the built app.
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+    DEVELOPMENT_TEAM: ""
+    ENABLE_PREVIEWS: NO
+
+targets:
+  LingoSpeakTestHost:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: LingoSpeakTestHost
+    settings:
+      base:
+        PRODUCT_NAME: LingoSpeakTestHost
+        PRODUCT_BUNDLE_IDENTIFIER: ai.lingospeak.testhost
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        INFOPLIST_FILE: LingoSpeakTestHost/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: LingoSpeakTestHost/LingoSpeakTestHost.entitlements
+        TARGETED_DEVICE_FAMILY: "1,2"
+
+  # The package test sources, compiled into a unit-test bundle injected into
+  # the host app above. Run one class with -only-testing, for example:
+  #   -only-testing:LingoSpeakIOSHostTests/CredentialStoreTests
+  LingoSpeakIOSHostTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: ../LingoSpeakTests
+    dependencies:
+      - target: LingoSpeakTestHost
+      - package: LingoSpeak
+        product: LingoSpeak
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ai.lingospeak.testhost.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/LingoSpeakTestHost.app/LingoSpeakTestHost
+        BUNDLE_LOADER: $(TEST_HOST)
+
+schemes:
+  LingoSpeakTestHost:
+    build:
+      targets:
+        LingoSpeakTestHost: all
+        LingoSpeakIOSHostTests: [test]
+    test:
+      config: Debug
+      targets:
+        - LingoSpeakIOSHostTests
