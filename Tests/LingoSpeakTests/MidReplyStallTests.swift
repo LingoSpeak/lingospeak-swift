@@ -234,14 +234,14 @@ final class MidReplyStallTests: XCTestCase {
         XCTAssertEqual(seenEvents.filter { $0.event == .stalled }.count, 1)
         let inside = afterSpeech(seen)
         XCTAssertFalse(inside.contains { $0.frame.endsReply })
-        // The first fade frame has moved away from the last speech picture
-        // (it is a blend toward idle, not the speech picture held); the exact
-        // blend values are pinned by testBlendInterpolatesExactly below.
+        // The fade is anchored at the last speech picture: its first frame is
+        // that picture unchanged, then the blend progresses toward idle; the
+        // exact blend values are pinned by testBlendInterpolatesExactly below.
         let lastSpeech = try XCTUnwrap(inside.last { $0.frame.audioTime != nil })
         let firstFade = try XCTUnwrap(idleAfterSpeech(seen).first)
-        XCTAssertGreaterThan(
+        XCTAssertEqual(
             meanAbsDifference(lastSpeech.frame.pixelBuffer, firstFade.frame.pixelBuffer), 0,
-            "the first fade frame is the last speech picture unchanged")
+            "the first fade frame is not anchored at the last speech picture")
     }
 
     /// The mean per-byte absolute difference of two same-size pictures.

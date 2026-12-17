@@ -112,12 +112,12 @@ release-facing.
 
 ## What still blocks a first release of the current work
 
-- The issue 69 Wave 3 gate has not passed. Until the coordinator lifts
-  it, release PRs stay draft and nothing is tagged or published.
-- `KeychainCredentialStore` and the demo that uses it are on `main` but
-  are not in 0.2.0. They ship only with the next `MINOR` cut, and the
-  DocC and README pins stay at 0.2.0 until that tag exists. An app
-  pinning 0.2.0 must use `LingoSpeak.setCredential(_:)`.
+- The issue 69 Wave 3 gate passed on 2026-12-17 (counted run 5). This
+  cut (0.3.0) is the release that lifts the hold; before it, release PRs
+  stayed draft and nothing was tagged or published.
+- `KeychainCredentialStore` and the demo that uses it ship in 0.3.0 (this
+  cut); they are not in 0.2.0. An app pinning 0.2.0 must use
+  `LingoSpeak.setCredential(_:)` instead.
 - iOS acceptance needs a physical device. An earlier simulator run is
   reported as 8 skipped, 7 failed and 0 counted. No in-repo record
   cites those counts, so they are unverified here. Simulator results
