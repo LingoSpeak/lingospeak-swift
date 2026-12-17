@@ -153,9 +153,39 @@ write_notes() {
   }
 }
 
+pinned_checksum() {
+  # The binary checksum committed at HEAD, where the release tag will point.
+  # The working tree is not read here: an uncommitted Package.swift edit must
+  # not bless a zip that the tagged commit would reject, or the reverse.
+  git -C "$ROOT" show HEAD:Package.swift 2>/dev/null \
+    | grep -o 'checksum: "[0-9a-f]*"' | head -n 1 | sed 's/.*checksum: "//; s/"$//'
+}
+
+verify_pinned_checksum() {
+  # $1 = zip sha256. Fails unless Package.swift at HEAD pins exactly this zip,
+  # so a stale or wrong zip is refused before the mirror upload (which
+  # overwrites the public object) and before any tag or release is created.
+  local expected
+  expected="$(pinned_checksum || true)"
+  if ! printf '%s' "$expected" | grep -Eq '^[0-9a-f]{64}$'; then
+    echo "error: Package.swift at HEAD carries no 64-hex binary checksum; merge the snippet before publishing" >&2
+    return 1
+  fi
+  if [ "$1" != "$expected" ]; then
+    echo "error: zip sha256 $1 does not match the Package.swift checksum at HEAD ($expected); refusing to publish" >&2
+    return 1
+  fi
+}
+
 publish() {
   # $1 = zip, $2 = zip sha256, $3 = runtime commit
   local slug target notes bucket murl
+  # The build-mode dry run is step 1 of the flow: it builds and prints the
+  # snippet for a Package.swift that still pins the previous zip, so only a
+  # run that would actually publish (or preview a publish) is verified.
+  if [ "$DRY_RUN" = 0 ] || [ "$MODE" = "publish" ]; then
+    verify_pinned_checksum "$2"
+  fi
   slug="$(repo_slug)"
   target="$(git -C "$ROOT" rev-parse HEAD)"
   bucket="$(mirror_bucket)"
@@ -255,18 +285,13 @@ if [ -z "$VERSION" ]; then
   usage
   exit 2
 fi
-case "$VERSION" in
-  v[0-9]*)
-    TAG_NAME="$VERSION"
-    ;;
-  [0-9]*)
-    TAG_NAME="v$VERSION"
-    ;;
-  *)
-    echo "error: version must look like 0.1.0 or v0.1.0" >&2
-    exit 2
-    ;;
-esac
+BARE_VERSION="${VERSION#v}"
+if ! printf '%s' "$BARE_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+  echo "error: version must look like 0.1.0 or v0.1.0" >&2
+  usage
+  exit 2
+fi
+TAG_NAME="v$BARE_VERSION"
 
 if [ "$MODE" = "publish" ]; then
   if [ -z "$ZIP" ] || [ ! -f "$ZIP" ]; then

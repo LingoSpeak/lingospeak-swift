@@ -13,7 +13,7 @@ import LingoSpeakCore
 /// ```
 public enum LingoSpeak {
     /// The version of this Swift package.
-    public static let version = "0.2.7"
+    public static let version = "0.2.8"
 
     /// The version of the runtime library the package is linked with, as the runtime reports it.
     public static var runtimeVersion: String {

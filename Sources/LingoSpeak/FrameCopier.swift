@@ -31,8 +31,9 @@ final class FrameCopier {
     }
 
     /// `from` blended toward `to` by `alpha` (0 is `from`, 1 is `to`), in a
-    /// fresh buffer of the same size. `nil` when the sizes differ or a buffer
-    /// cannot be made or locked, so the caller can fall back to `to`. The
+    /// fresh buffer of the same size. `nil` when the sizes differ, a buffer
+    /// is not 32BGRA with a row stride behind its pixels, or a buffer cannot
+    /// be made or locked, so the caller can fall back to `to`. The
     /// stall fade blends the last reply picture toward the idle picture over
     /// five steps instead of cutting straight to rest.
     func blend(_ from: CVPixelBuffer, _ to: CVPixelBuffer, alpha: Double) -> CVPixelBuffer? {
@@ -41,6 +42,13 @@ final class FrameCopier {
         guard CVPixelBufferGetWidth(to) == width, CVPixelBufferGetHeight(to) == height,
             alpha > 0, alpha < 1
         else { return alpha >= 1 ? to : (alpha <= 0 ? from : nil) }
+        // The byte loop below indexes rows by stride and pixels by 4 bytes, in raw
+        // pointer arithmetic with no bounds check. Both inputs are copies this class
+        // made, so this holds today; refuse anything else instead of reading at a
+        // stride the format does not have.
+        guard CVPixelBufferGetPixelFormatType(from) == kCVPixelFormatType_32BGRA,
+            CVPixelBufferGetPixelFormatType(to) == kCVPixelFormatType_32BGRA
+        else { return nil }
         var created: CVPixelBuffer?
         guard CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, nil, &created)
             == kCVReturnSuccess, let buffer = created
@@ -59,6 +67,9 @@ final class FrameCopier {
         let toRow = CVPixelBufferGetBytesPerRow(to)
         let destinationRow = CVPixelBufferGetBytesPerRow(buffer)
         let rowBytes = width * 4
+        guard fromRow >= rowBytes, toRow >= rowBytes, destinationRow >= rowBytes else {
+            return nil
+        }
         let fromAlpha = 1 - alpha
         for row in 0..<height {
             let fromOffset = row * fromRow

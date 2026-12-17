@@ -77,8 +77,13 @@ public struct KeychainCredentialStore: CredentialStore, Sendable {
 
     public func save(_ credential: String) throws {
         let data = Data(credential.utf8)
+        // ThisDeviceOnly on both the update and the add, so a credential stored
+        // by an older build migrates on its next save: the item must not move
+        // to another device inside an encrypted backup.
+        let accessible = kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String
         let update = SecItemUpdate(
-            baseQuery as CFDictionary, [kSecValueData: data] as CFDictionary)
+            baseQuery as CFDictionary,
+            [kSecValueData: data, kSecAttrAccessible: accessible] as CFDictionary)
         switch update {
         case errSecSuccess:
             return
@@ -86,6 +91,7 @@ public struct KeychainCredentialStore: CredentialStore, Sendable {
             var item = baseQuery
             item[kSecValueData] = data
             item[kSecAttrLabel] = "LingoSpeak credential"
+            item[kSecAttrAccessible] = accessible
             let status = SecItemAdd(item as CFDictionary, nil)
             guard status == errSecSuccess else {
                 throw CredentialStoreError(status: status, action: "save")

@@ -14,7 +14,8 @@
 # given). It holds the fetched zip, the unpacked xcframework, the report's slice
 # data and the consumer package; it is removed on exit unless --keep-work or
 # --work-dir is given. The JSON report is written outside the work dir so it
-# survives cleanup (default /tmp/lingospeak-consumer-report-<stamp>-<pid>.json).
+# survives cleanup (default: a fresh mktemp file under ${TMPDIR:-/tmp}, so a
+# pre-planted symlink at a predictable /tmp name cannot redirect the write).
 # The exit status is non-zero when any step fails; the report is written either
 # way and names every failed step.
 #
@@ -54,10 +55,6 @@ sha256() {
 
 file_size() {
   stat -f '%z' "$1" 2>/dev/null || stat -c '%s' "$1"
-}
-
-now_stamp() {
-  date -u +%Y%m%dT%H%M%SZ
 }
 
 iso_now() {
@@ -131,7 +128,7 @@ mkdir -p "$WORK"
 if [ -n "$REPORT_ARG" ]; then
   REPORT="$REPORT_ARG"
 else
-  REPORT="/tmp/lingospeak-consumer-report-$(now_stamp)-$$.json"
+  REPORT="$(mktemp "${TMPDIR:-/tmp}/lingospeak-consumer-report-XXXXXXXX")"
 fi
 
 FAILED_STEPS=""
@@ -345,6 +342,14 @@ if ! grep -Eq '^[0-9a-f]{64}$' <<<"$PINNED_SUM"; then
   [ -z "$FAILED_STEPS" ] && record_fail "parse_pinned_checksum"
 fi
 [ -n "$PINNED_URL" ] || { [ -z "$FAILED_STEPS" ] && record_fail "parse_pinned_url"; }
+case "$PINNED_URL" in
+  https://*) ;;
+  *)
+    if [ -z "$FAILED_STEPS" ]; then
+      record_fail "parse_pinned_url_scheme"
+    fi
+    ;;
+esac
 ZIP_NAME="$(basename "$PINNED_URL" 2>/dev/null || true)"
 [ -n "$ZIP_NAME" ] || ZIP_NAME="LingoSpeakCore.xcframework.zip"
 
@@ -364,7 +369,8 @@ if [ -z "$FAILED_STEPS" ]; then
     record_fail "fetch_offline_no_zip"
   else
     echo "fetch: $PINNED_URL"
-    if curl -fL --retry 3 -o "$WORK/$ZIP_NAME.tmp" "$PINNED_URL"; then
+    if curl -fL --proto '=https' --proto-redir '=https' --max-redirs 3 \
+      --connect-timeout 15 --max-time 900 --retry 3 -o "$WORK/$ZIP_NAME.tmp" "$PINNED_URL"; then
       mv "$WORK/$ZIP_NAME.tmp" "$WORK/$ZIP_NAME"
       ZIP_FILE="$WORK/$ZIP_NAME"
       ZIP_SOURCE="downloaded"
