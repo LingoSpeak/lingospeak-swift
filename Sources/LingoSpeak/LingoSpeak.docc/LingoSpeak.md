@@ -67,3 +67,11 @@ AvatarView(engine: engine)
 ### The account
 
 - ``Account``
+- ``CredentialStore``
+- ``KeychainCredentialStore``
+- ``CredentialStoreError``
+
+### Evaluation snapshots
+
+- ``EvalSnapshot``
+- ``FramePullRecord``

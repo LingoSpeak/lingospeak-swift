@@ -223,8 +223,8 @@ public actor AvatarEngine {
         return stream
     }
 
-    /// A new stream of the engine's events: replies starting and ending, metering refusals and
-    /// failures.
+    /// A new stream of the engine's events: replies starting and ending, metering refusals,
+    /// stalls and failures.
     ///
     /// Every call makes its own subscriber that gets every event from then on. Reply events are
     /// made as frames are handed out, so they come while a ``frames()`` stream is read. The streams

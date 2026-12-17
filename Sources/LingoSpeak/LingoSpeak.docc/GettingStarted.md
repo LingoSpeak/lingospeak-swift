@@ -127,6 +127,7 @@ subscriber, so a view and an audio player can read the same frames. In SwiftUI, 
 the drawing:
 
 ```swift
+import LingoSpeak
 import LingoSpeakUI
 
 struct MariaView: View {
