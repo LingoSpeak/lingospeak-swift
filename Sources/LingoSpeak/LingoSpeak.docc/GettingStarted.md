@@ -14,7 +14,7 @@ Add the package to your app's `Package.swift`, or in Xcode as a package dependen
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/LingoSpeak/lingospeak-swift.git", from: "0.2.0"),
+    .package(url: "https://github.com/LingoSpeak/lingospeak-swift.git", from: "0.3.0"),
 ],
 targets: [
     .executableTarget(
@@ -30,9 +30,9 @@ targets: [
 The package wraps the LingoSpeak runtime, a C library built as `LingoSpeakCore.xcframework`.
 Since version 0.2.0 that binary ships prebuilt: the `LingoSpeakCore` target in `Package.swift`
 is a remote binary target, so SwiftPM downloads
-`https://pub-17189915983c46f9a0dc3af5bccb7eac.r2.dev/releases/v0.2.0/LingoSpeakCore.xcframework.zip`
+`https://pub-17189915983c46f9a0dc3af5bccb7eac.r2.dev/releases/v0.3.0/LingoSpeakCore.xcframework.zip`
 from the public mirror and verifies its checksum against `Package.swift`. The identical zip is
-also the `v0.2.0` release asset of this repository. No runtime checkout is needed, and no GitHub
+also the `v0.3.0` release asset of this repository. No runtime checkout is needed, and no GitHub
 authentication is needed for the binary; this repository is private, so git credentials are
 still needed to clone or depend on the package source.
 
@@ -64,8 +64,8 @@ During development, set `LINGOSPEAK_API_KEY` in the environment and you are done
 is development-only: it is only as secret as the shell it runs in, so never ship it.
 
 > **Release note:** ``KeychainCredentialStore``, ``LingoSpeak/saveCredential(_:to:)``,
-> ``LingoSpeak/loadCredential(from:)`` and ``LingoSpeak/clearCredential(from:)`` are available on
-> main, included in next release (not in 0.2.0). If you pin version 0.2.0, do not copy the keychain
+> ``LingoSpeak/loadCredential(from:)`` and ``LingoSpeak/clearCredential(from:)`` are included in
+> release 0.3.0. If you pin version 0.2.0, do not copy the keychain
 > sample below — it will not compile against 0.2.0. Use ``LingoSpeak/setCredential(_:)`` instead
 > (shown after the sample).
 

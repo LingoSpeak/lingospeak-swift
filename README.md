@@ -34,14 +34,14 @@ surface is macOS only; on iOS, use the engine surface.
 ## Install
 
 The runtime binary is a remote binary target in `Package.swift` (a URL with a checksum), so
-no runtime checkout is needed to get it. Version 0.2.0's
-`LingoSpeakCore.xcframework.zip` (about 143 MB zipped; about 504 MB unpacked: the whole
+no runtime checkout is needed to get it. Version 0.3.0's
+`LingoSpeakCore.xcframework.zip` (about 143 MB zipped; about 505 MB unpacked: the whole
 runtime, with its on-device inference code, as static libraries per platform) is published in two
 places with identical bytes:
 
 - the public mirror `Package.swift` points at:
-  `https://pub-17189915983c46f9a0dc3af5bccb7eac.r2.dev/releases/v0.2.0/LingoSpeakCore.xcframework.zip`
-- release `v0.2.0` of this repository, as the same-named asset.
+  `https://pub-17189915983c46f9a0dc3af5bccb7eac.r2.dev/releases/v0.3.0/LingoSpeakCore.xcframework.zip`
+- release `v0.3.0` of this repository, as the same-named asset.
 
 SwiftPM downloads the binary from the public mirror unauthenticated and verifies the
 checksum from `Package.swift`; no GitHub authentication is needed for the binary. This
@@ -50,7 +50,7 @@ the package source. The mirror exists because SwiftPM's fetch of the private Git
 release asset returned 404 in testing (`swift build` and
 `xcodebuild -resolvePackageDependencies`, even with a `gh` git credential helper or a
 `~/.netrc` token), while the mirror fetch returned the identical zip (sha256
-`913a536a290f70f7fbc98794737f9f1a074e894496b49dcd0d882c6797ca0a94`, matching
+`bbf06fcbc313e3f94893c096990215d9d8ff859ef9d210325e67ecf54d8a8450`, matching
 `Package.swift`).
 
 Fallback only: the GitHub copy can also be downloaded with `gh`, verified against the
@@ -58,7 +58,7 @@ checksum in `Package.swift`, unzipped into `Frameworks/`, and used through the
 local-build fallback below:
 
 ```sh
-gh release download v0.2.0 --repo LingoSpeak/lingospeak-swift \
+gh release download v0.3.0 --repo LingoSpeak/lingospeak-swift \
   --pattern LingoSpeakCore.xcframework.zip --dir /tmp/lingospeak-release
 shasum -a 256 /tmp/lingospeak-release/LingoSpeakCore.xcframework.zip   # must match Package.swift
 ```
@@ -86,7 +86,7 @@ Then depend on it from your app:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/LingoSpeak/lingospeak-swift.git", from: "0.2.0"),
+    .package(url: "https://github.com/LingoSpeak/lingospeak-swift.git", from: "0.3.0"),
 ],
 targets: [
     .executableTarget(
@@ -100,7 +100,7 @@ targets: [
 ```
 
 The release binary is built from the runtime at the commit recorded in the release notes;
-the runtime repository carries the same version tag (`v0.2.0`) at that commit. See
+the runtime repository carries the helper tag (`helper-0.2.37`) at that commit. See
 [Releasing](#releasing) for how a release is cut.
 
 ## Quickstart
@@ -201,7 +201,7 @@ To run it you also need:
   opens the local Maria with metering off, but cannot list or download avatars. The demo on
   `main` keeps the credential with `KeychainCredentialStore` and
   `LingoSpeak.saveCredential(_:to:)` / `loadCredential(from:)` / `clearCredential(from:)`: those
-  APIs are available on main, included in next release (not in 0.2.0), so an app pinning 0.2.0
+  APIs are available on main, included in release 0.3.0, so an app pinning 0.3.0 uses them directly. An app pinning 0.2.0
   should use `LingoSpeak.setCredential(_:)` instead.
 - Microphone permission, or a WAV file instead of the microphone. The demo's Info.plist
   already carries `NSMicrophoneUsageDescription`, so pressing the microphone button asks for
@@ -353,9 +353,9 @@ tools, not checks, and stay out of this list.
 
 ## Status
 
-Version 0.2.12, macOS and iOS. Note: the runtime workspace version reported by `ls_version()` is
-0.1.0 at this writing, so it does not match the SDK version yet; the runtime workspace
-versioning aligns at next tagged cut. The binary is a remote binary target with a checksum, fetched by
-SwiftPM from a public mirror (identical copy on this repository's `v0.2.0` release), so
+Version 0.3.0, macOS and iOS. Note: the runtime workspace version reported by `ls_version()` is
+0.2.37 in this release, which does not match the SDK version; the two version lines are
+separate. The binary is a remote binary target with a checksum, fetched by
+SwiftPM from a public mirror (identical copy on this repository's `v0.3.0` release), so
 consumers need no runtime checkout and no GitHub authentication for the binary; see Install.
 The iOS slices cover device and simulator; the voice agent surface remains macOS only.

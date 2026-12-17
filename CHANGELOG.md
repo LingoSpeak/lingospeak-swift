@@ -1,0 +1,34 @@
+# Changelog
+
+All notable changes to the LingoSpeak Swift SDK are recorded here. This
+project follows [Keep a Changelog](https://keepachangelog.com/).
+
+## [0.3.0] - 2026-12-17
+
+### Added
+
+- Saving, loading, and clearing your app's credential: `LingoSpeak.saveCredential(_:to:)`,
+  `LingoSpeak.loadCredential(from:)`, and `LingoSpeak.clearCredential(from:)`, backed by
+  `CredentialStore` and `KeychainCredentialStore`. A shipped app can keep a short-lived
+  credential given to it by your server, load it at launch, and remove it when it is no
+  longer needed.
+- `EvalSnapshot` and `FramePullRecord`, for capturing what a session produced: the
+  session's statistics and a record for each picture shown, written to a file with
+  `write(to:)` or handed back as text lines with `jsonLines()`.
+- A `stalled` event your app can observe when a reply delivers no new picture for two
+  seconds.
+
+### Changed
+
+- On iOS, a credential your app saves now stays on that device only and is not carried
+  to another device through a device backup. A credential saved by an earlier version
+  adopts this on its next save.
+
+### Fixed
+
+- A brief delay while a reply is playing no longer shows the resting picture in the
+  middle of the reply and then cuts back to speech: the last picture is held instead,
+  and if the delay lasts two seconds the picture fades smoothly to rest rather than
+  staying frozen on a speech picture.
+- Reply pictures are now shown in the order they arrive, even when the player is not
+  yet ready to pace them.
