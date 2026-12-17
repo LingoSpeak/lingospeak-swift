@@ -1,15 +1,14 @@
 # LingoSpeak Swift SDK
 
 Photorealistic talking avatars for macOS apps, running entirely on the device. Add the package, and
-in a few lines Maria listens to the microphone, answers with a local voice agent, and speaks with
-her lips in sync with her voice.
+in a few lines the avatar listens to the microphone, answers with a local voice agent, and speaks
+with its lips in sync with its voice.
 
-- **`LingoSpeak`**: the avatar engine (audio in, 512 x 512 frames out at 25 fps, each frame with the
-  40 ms of audio it shows), the voice agent (microphone, transcription, a local language model and
-  speech, with barge-in), the avatar library and metering.
-- **`LingoSpeakUI`**: `AvatarView`, a view that draws an engine's frames for display in an app.
+- **`LingoSpeak`**: talking avatars (speech audio in, video frames out), the voice agent
+  (microphone, transcription and spoken replies, with barge-in), the avatar library and metering.
+- **`LingoSpeakUI`**: `AvatarView`, a view that draws avatar frames for display in an app.
 
-The package includes the on-device runtime for macOS and iOS, for both device and simulator.
+The package runs entirely on the device on macOS and iOS, for both device and simulator.
 
 ## Requirements
 
@@ -325,7 +324,7 @@ tools, not checks, and stay out of this list.
 
 ## Status
 
-Version 0.2.4, macOS and iOS. Note: the runtime workspace version reported by `ls_version()` is
+Version 0.2.5, macOS and iOS. Note: the runtime workspace version reported by `ls_version()` is
 0.1.0 at this writing, so it does not match the SDK version yet; the runtime workspace
 versioning aligns at next tagged cut. The binary is a remote binary target with a checksum, fetched by
 SwiftPM from a public mirror (identical copy on this repository's `v0.2.0` release), so
