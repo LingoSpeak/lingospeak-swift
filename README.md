@@ -290,18 +290,42 @@ pushing or merging:
 swift package resolve
 swift build
 swift test
+xcodebuild docbuild -scheme LingoSpeak -destination 'platform=macOS'
+xcodebuild docbuild -scheme LingoSpeakUI -destination 'platform=macOS'
+xcodebuild build -scheme LingoSpeak-Package -destination 'generic/platform=iOS Simulator'
+xcodebuild build -scheme LingoSpeak-Package -destination 'generic/platform=iOS'
 ```
 
-Prerequisites: Xcode 27 or a Swift 6.x toolchain (`swift-tools-version
-6.0` in `Package.swift`). `swift package resolve` downloads
-`LingoSpeakCore` from the public mirror and SwiftPM verifies its
-checksum; this is the same path the former CI workflow proved on every
-change. Tests that need inputs not installed on the machine are
-skipped (see Tests above).
+The demo app is not a package target, so `swift build` and `swift test`
+do not compile it. Build it as part of the checks too:
+
+```sh
+cd Examples/LingoSpeakDemo
+xcodegen generate
+xcodebuild -project LingoSpeakDemo.xcodeproj -scheme LingoSpeakDemo \
+    -derivedDataPath ~/Library/Caches/LingoSpeak/DerivedData build
+```
+
+Prerequisites: Xcode 27 (the `xcodebuild` commands above need it; the
+three `swift` commands also run under a Swift 6.x toolchain alone,
+`swift-tools-version 6.0` in `Package.swift`) and XcodeGen (`xcodegen`,
+for the demo build only). `swift package resolve` downloads
+`LingoSpeakCore` from the public mirror on a machine without the
+SwiftPM artifact cache and SwiftPM verifies its checksum; this is the
+same path the former CI workflow proved on every change for the
+`swift` commands. `swift build` and `swift test` exercise the macOS
+target only: the two generic iOS builds prove the iOS simulator and
+device slices link, and the documentation builds prove the DocC
+catalogs build. Tests that need inputs not installed on the machine
+are skipped (see Tests above); with Maria's package and the default
+voice models installed, `swift test` also runs the engine and voice
+agent tests, which play a few seconds of speech through the speakers.
+`scripts/bootstrap.sh` and `scripts/release.sh` are build and release
+tools, not checks, and stay out of this list.
 
 ## Status
 
-Version 0.2.3, macOS and iOS. Note: the runtime workspace version reported by `ls_version()` is
+Version 0.2.4, macOS and iOS. Note: the runtime workspace version reported by `ls_version()` is
 0.1.0 at this writing, so it does not match the SDK version yet; the runtime workspace
 versioning aligns at next tagged cut. The binary is a remote binary target with a checksum, fetched by
 SwiftPM from a public mirror (identical copy on this repository's `v0.2.0` release), so
