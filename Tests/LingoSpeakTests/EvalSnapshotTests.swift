@@ -116,7 +116,7 @@ final class EvalSnapshotTests: XCTestCase {
         let meta = lines[0]
         XCTAssertEqual(meta["schema"] as? String, EvalSnapshot.schema)
         XCTAssertEqual(meta["sdk_version"] as? String, LingoSpeak.version)
-        XCTAssertEqual(meta["sdk_version"] as? String, "0.2.2")
+        XCTAssertEqual(meta["sdk_version"] as? String, "0.2.3")
         XCTAssertEqual(meta["runtime_version"] as? String, LingoSpeak.runtimeVersion)
         XCTAssertEqual(meta["core_binary_checksum"] as? String, try pinnedBinaryChecksum())
         XCTAssertEqual((meta["core_binary_checksum"] as? String)?.count, 64)
