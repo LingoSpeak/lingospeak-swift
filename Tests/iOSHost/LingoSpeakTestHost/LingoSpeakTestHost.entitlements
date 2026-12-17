@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The only entitlement the host exists for: without a keychain access
+	     group the iOS 27 simulator returns errSecMissingEntitlement from
+	     every SecItem* call, and the credential-store accessibility proof
+	     in CredentialStoreTests can only skip. -->
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)ai.lingospeak.testhost</string>
+	</array>
+</dict>
+</plist>
