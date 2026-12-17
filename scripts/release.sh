@@ -8,6 +8,9 @@
 # Usage:
 #   scripts/release.sh [--dry-run] <version> [out-dir]
 #   scripts/release.sh --publish-only <zip> <version>
+#   scripts/release.sh --self-test-archs
+#     Checks the universal-architecture parser against real lipo output:
+#     a cc-built universal binary must pass and its thin arm64 slice must fail.
 #
 # The normal two-step flow, because Package.swift must carry the zip's checksum before the
 # release tag can point at a commit that resolves it:
@@ -219,6 +222,86 @@ publish() {
   echo "published: https://github.com/$slug/releases/tag/$TAG_NAME"
 }
 
+arch_list_is_universal() {
+  # $1 = whitespace-separated architecture list as printed by `lipo -archs`.
+  # Returns 0 only when both arm64 and x86_64 appear as whole words, in any
+  # order and with any spacing. lipo separates architectures with single
+  # spaces; parse the words instead of matching a literal string so the
+  # check does not depend on that spacing.
+  local arch have_arm64=0 have_x86_64=0
+  # Word splitting of $1 is the parse.
+  for arch in $1; do
+    case "$arch" in
+      arm64) have_arm64=1 ;;
+      x86_64) have_x86_64=1 ;;
+    esac
+  done
+  [ "$have_arm64" = 1 ] && [ "$have_x86_64" = 1 ]
+}
+
+self_test_archs() {
+  # Exercises arch_list_is_universal on hand-written lists (either order,
+  # irregular spacing, thin lists) and on real lipo output: a universal
+  # binary built with cc for both architectures, and the thin arm64 slice
+  # lipo extracts from it. Exits non-zero if any case disagrees.
+  local failures=0 tmp universal thin archs
+  expect_universal() {
+    if arch_list_is_universal "$1"; then
+      echo "self-test: ok, universal: [$1]"
+    else
+      echo "self-test: FAIL, expected universal: [$1]" >&2
+      failures=$((failures + 1))
+    fi
+  }
+  expect_not_universal() {
+    if arch_list_is_universal "$1"; then
+      echo "self-test: FAIL, expected not universal: [$1]" >&2
+      failures=$((failures + 1))
+    else
+      echo "self-test: ok, not universal: [$1]"
+    fi
+  }
+  expect_universal "x86_64 arm64"
+  expect_universal "arm64 x86_64"
+  expect_universal "arm64  x86_64"
+  expect_not_universal "arm64"
+  expect_not_universal "x86_64"
+  expect_not_universal "arm64 arm64"
+  expect_not_universal ""
+  if ! command -v cc >/dev/null 2>&1; then
+    echo "self-test: FAIL, cc not found; cannot build a real universal binary" >&2
+    return 1
+  fi
+  tmp="$(mktemp -d)"
+  universal="$tmp/universal"
+  thin="$tmp/thin"
+  printf 'int main(void) { return 0; }\n' >"$tmp/main.c"
+  if ! cc -arch arm64 -arch x86_64 "$tmp/main.c" -o "$universal" 2>"$tmp/cc.log"; then
+    echo "self-test: FAIL, cc could not build a universal binary:" >&2
+    cat "$tmp/cc.log" >&2
+    /bin/rm -rf "$tmp"
+    return 1
+  fi
+  archs="$(lipo -archs "$universal")"
+  echo "self-test: lipo -archs on the universal binary: $archs"
+  expect_universal "$archs"
+  if ! lipo "$universal" -thin arm64 -output "$thin"; then
+    echo "self-test: FAIL, lipo could not extract the thin arm64 slice" >&2
+    /bin/rm -rf "$tmp"
+    return 1
+  fi
+  archs="$(lipo -archs "$thin")"
+  echo "self-test: lipo -archs on the thin slice: $archs"
+  expect_not_universal "$archs"
+  /bin/rm -rf "$tmp"
+  if [ "$failures" -gt 0 ]; then
+    echo "self-test: $failures case(s) failed" >&2
+    return 1
+  fi
+  echo "self-test: all cases passed"
+  return 0
+}
+
 check_zip() {
   # $1 = zip; fails unless it contains the xcframework. The listing is captured first:
   # piping it into grep -q under pipefail races the producer's SIGPIPE.
@@ -234,6 +317,7 @@ check_zip() {
 }
 
 DRY_RUN=0
+SELF_TEST_ARCHS=0
 MODE="build"
 OUT_DIR=""
 VERSION=""
@@ -247,6 +331,10 @@ while [ $# -gt 0 ]; do
       ;;
     --publish-only)
       MODE="publish"
+      shift
+      ;;
+    --self-test-archs)
+      SELF_TEST_ARCHS=1
       shift
       ;;
     -h | --help)
@@ -279,6 +367,11 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
+
+if [ "$SELF_TEST_ARCHS" = 1 ]; then
+  self_test_archs
+  exit $?
+fi
 
 if [ -z "$VERSION" ]; then
   echo "error: a version argument is required (for example 0.1.0)" >&2
@@ -346,13 +439,10 @@ LIB_ALL="$(find "$FRAMEWORK" -name "lib$NAME.a" -type f)"
 IFS= read -r LIB <<<"$LIB_ALL"
 ARCHS="$(lipo -archs "$LIB")"
 echo "library: $LIB ($ARCHS)"
-case " $ARCHS " in
-  *" arm64 "*" x86_64 "* | *" x86_64 "*" arm64 "*) ;;
-  *)
-    echo "error: expected a universal arm64+x86_64 library, got: $ARCHS" >&2
-    exit 1
-    ;;
-esac
+if ! arch_list_is_universal "$ARCHS"; then
+  echo "error: expected a universal arm64+x86_64 library, got: $ARCHS" >&2
+  exit 1
+fi
 
 (cd "$OUT_DIR" && zip -r -q "$ZIP" "$NAME.xcframework")
 check_zip "$ZIP"
