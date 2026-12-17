@@ -278,7 +278,12 @@ Maria and the shared encoder under the simulator's home folder (`Library/Applica
 LingoSpeak/packages/` inside the simulator device's data folder), the root the runtime itself
 reads, so copying the host's `~/Library/Application Support/LingoSpeak` packages there makes the
 engine tests run on the simulator too. Where the inputs are not installed the engine and package
-tests skip, exactly as on macOS, and never fail for a missing input.
+tests skip, exactly as on macOS, and never fail for a missing input. The exception is the
+credential-store accessibility proof: package tests run inside Xcode's `xctest` agent rather than
+an app, and on the iOS 27 simulator that agent has no keychain entitlement, so every keychain call
+returns `errSecMissingEntitlement` there. That one test probes for the status and skips when it
+appears; it runs, unchanged, in an app-hosted test run. The frame-copier tests run on the
+simulator exactly as on macOS.
 
 ## Checks (run locally)
 
@@ -324,7 +329,7 @@ tools, not checks, and stay out of this list.
 
 ## Status
 
-Version 0.2.8, macOS and iOS. Note: the runtime workspace version reported by `ls_version()` is
+Version 0.2.9, macOS and iOS. Note: the runtime workspace version reported by `ls_version()` is
 0.1.0 at this writing, so it does not match the SDK version yet; the runtime workspace
 versioning aligns at next tagged cut. The binary is a remote binary target with a checksum, fetched by
 SwiftPM from a public mirror (identical copy on this repository's `v0.2.0` release), so

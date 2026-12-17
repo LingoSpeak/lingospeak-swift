@@ -81,11 +81,31 @@ final class CredentialStoreTests: XCTestCase {
         /// device inside an encrypted backup. macOS neither returns nor honors
         /// `kSecAttrAccessible` for generic passwords (verified: the attribute
         /// is absent from returned attributes and matches every value), so this
-        /// proof runs in the iOS simulator suite only.
+        /// proof runs on iOS only.
+        ///
+        /// Package logic tests run inside the `xctest` agent, not an app, and on
+        /// the iOS 27 simulator that agent has no keychain entitlement: every
+        /// `SecItem*` call returns `errSecMissingEntitlement`, whatever the
+        /// accessibility value or access group (verified on iPhone 18 Pro,
+        /// iOS 27.2). Probe for that status first and skip only then, exactly as
+        /// the engine tests skip when Maria's package is not installed; in an
+        /// entitled (app-hosted) run the assertions below execute unchanged.
+        /// Cleanup is inline at the end, not in a `defer`: on this toolchain an
+        /// error thrown by deferred cleanup replaces the reported test error.
         func testSavedCredentialIsThisDeviceOnlyOnIOS() throws {
+            let probe = KeychainCredentialStore(
+                service: "ai.lingospeak.sdk.tests.probe.\(UUID().uuidString)", account: "credential")
+            do {
+                try probe.save("lst_probe")
+            } catch let error as CredentialStoreError where error.status == errSecMissingEntitlement {
+                throw XCTSkip(
+                    "the test host has no keychain entitlement (errSecMissingEntitlement); "
+                        + "the accessibility assertion needs an app-hosted run")
+            }
+            do { try probe.delete() } catch { }
+
             let store = KeychainCredentialStore(
                 service: "ai.lingospeak.sdk.tests.\(UUID().uuidString)", account: "credential")
-            defer { try? store.delete() }
 
             try store.save("lst_first")
             try store.save("lst_second")
@@ -104,6 +124,7 @@ final class CredentialStoreTests: XCTestCase {
             XCTAssertEqual(
                 attributes[kSecAttrAccessible] as? String,
                 kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String)
+            try? store.delete()
         }
     #endif
 
