@@ -3,6 +3,15 @@
 All notable changes to the LingoSpeak Swift SDK are recorded here. This
 project follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.3.1] - 2026-12-17
+
+### Fixed
+
+- The 0.3.0 release tag resolved to an older package source. Version
+  0.3.1 carries the current package source with the same runtime
+  binary (checksum unchanged) and the version reported by the package
+  updated to match.
+
 ## [0.3.0] - 2026-12-17
 
 ### Added

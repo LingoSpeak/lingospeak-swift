@@ -14,7 +14,7 @@ Add the package to your app's `Package.swift`, or in Xcode as a package dependen
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/LingoSpeak/lingospeak-swift.git", from: "0.3.0"),
+    .package(url: "https://github.com/LingoSpeak/lingospeak-swift.git", from: "0.3.1"),
 ],
 targets: [
     .executableTarget(
@@ -30,9 +30,9 @@ targets: [
 The package wraps the LingoSpeak runtime, a C library built as `LingoSpeakCore.xcframework`.
 Since version 0.2.0 that binary ships prebuilt: the `LingoSpeakCore` target in `Package.swift`
 is a remote binary target, so SwiftPM downloads
-`https://pub-17189915983c46f9a0dc3af5bccb7eac.r2.dev/releases/v0.3.0/LingoSpeakCore.xcframework.zip`
+`https://pub-17189915983c46f9a0dc3af5bccb7eac.r2.dev/releases/v0.3.1/LingoSpeakCore.xcframework.zip`
 from the public mirror and verifies its checksum against `Package.swift`. The identical zip is
-also the `v0.3.0` release asset of this repository. No runtime checkout is needed, and no GitHub
+also the `v0.3.1` release asset of this repository. No runtime checkout is needed, and no GitHub
 authentication is needed for the binary; this repository is private, so git credentials are
 still needed to clone or depend on the package source.
 
