@@ -9,5 +9,9 @@ Read README.md first. It describes what the product does and covers install, qui
 ## Checks (run locally)
 
 This repository uses no GitHub Actions. Before pushing or merging, run
-`swift package resolve && swift build && swift test` with Xcode 27 or
-a Swift 6.x toolchain. See README.md "Checks (run locally)".
+every command in README.md "Checks (run locally)": the `swift package
+resolve`, `swift build` and `swift test` commands, the two `xcodebuild
+docbuild` commands, the two generic iOS `xcodebuild build` commands,
+and the demo build under `Examples/LingoSpeakDemo`. The full list
+needs Xcode 27 and, for the demo build, XcodeGen. See README.md
+"Checks (run locally)".
