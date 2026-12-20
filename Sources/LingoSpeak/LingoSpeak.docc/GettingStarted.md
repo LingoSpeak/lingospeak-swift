@@ -65,7 +65,7 @@ is development-only: it is only as secret as the shell it runs in, so never ship
 
 > **Release note:** ``KeychainCredentialStore``, ``LingoSpeak/saveCredential(_:to:)``,
 > ``LingoSpeak/loadCredential(from:)`` and ``LingoSpeak/clearCredential(from:)`` are included in
-> release 0.3.0. If you pin version 0.2.0, do not copy the keychain
+> release 0.3.1. If you pin version 0.2.0, do not copy the keychain
 > sample below — it will not compile against 0.2.0. Use ``LingoSpeak/setCredential(_:)`` instead
 > (shown after the sample).
 

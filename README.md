@@ -229,18 +229,18 @@ non-secret `LSW_DOWNLOADS_R2_ENDPOINT` (the account's
 `https://<account-id>.r2.cloudflarestorage.com` S3 endpoint) via Fort, never committed;
 the script uploads with the `aws` cli over the S3 API and never prints the credentials.
 
-1. Build and checksum only (publishes nothing): `scripts/release.sh --dry-run 0.2.0 out`.
+1. Build and checksum only (publishes nothing): `scripts/release.sh --dry-run <version> out`.
    This builds `out/LingoSpeakCore.xcframework.zip` from `LINGOSPEAK_RUNTIME` (default: the
    sibling `../lingospeak-runtime`, else `~/Development/lingospeak-runtime`) and prints the
    `Package.swift` binary-target snippet (mirror URL when `MIRROR_BASE_URL` is set, else
    the GitHub release URL) with the checksum.
 2. Put that snippet in `Package.swift`, merge to `main`, then publish the already-built zip:
-   `scripts/release.sh --publish-only out/LingoSpeakCore.xcframework.zip 0.2.0`.
+   `scripts/release.sh --publish-only out/LingoSpeakCore.xcframework.zip <version>`.
    With `MIRROR_BASE_URL` set this uploads the zip to the mirror first (`aws s3 cp` to
-   `s3://lingospeak-downloads/releases/v0.2.0/...` at `LSW_DOWNLOADS_R2_ENDPOINT`), then
-   creates tag `v0.2.0` at the merged `main` commit and the GitHub
+   `s3://lingospeak-downloads/releases/v<version>/...` at `LSW_DOWNLOADS_R2_ENDPOINT`), then
+   creates tag `v<version>` at the merged `main` commit and the GitHub
    release with the zip attached in one step; the tag is lightweight. Tag the runtime
-   repository `v0.2.0` at the build commit the script recorded.
+   repository `v<version>` at the build commit the script recorded.
    Publish promptly after merging: between the merge and step 2, `main` points at a mirror
    URL whose object does not exist yet (first release only; later releases can reuse a
    published zip).

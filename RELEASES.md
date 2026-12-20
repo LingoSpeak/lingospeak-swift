@@ -1,9 +1,9 @@
 # Releases — Apple (macOS and iOS)
 
-How a Swift SDK release is cut, and what still blocks the first release that
-carries the work now sitting on `main`. The executable flow is
-`scripts/release.sh` in this repo and `scripts/build-xcframework.sh` in
-`lingospeak-runtime`, by way of the "Releasing" section of the README.
+How a Swift SDK release is cut, and what still blocks the current work. The
+executable flow is `scripts/release.sh` in this repo and
+`scripts/build-xcframework.sh` in `lingospeak-runtime`, by way of the
+"Releasing" section of the README.
 Programme policy lives in `lingospeak-ai/docs/RELEASES.md`. Nothing in this
 document publishes anything by itself.
 
@@ -110,14 +110,16 @@ Not pins: the demo `MARKETING_VERSION` is the demo app's own version, and
 the example versions in the `scripts/release.sh` header are not
 release-facing.
 
-## What still blocks a first release of the current work
+## What still blocks the current work
 
-- The issue 69 Wave 3 gate passed on 2026-12-17 (counted run 5). This
-  cut (0.3.0) is the release that lifts the hold; before it, release PRs
-  stayed draft and nothing was tagged or published.
-- `KeychainCredentialStore` and the demo that uses it ship in 0.3.0 (this
-  cut); they are not in 0.2.0. An app pinning 0.2.0 must use
-  `LingoSpeak.setCredential(_:)` instead.
+- The issue 69 Wave 3 gate passed on 2026-12-17 (counted run 5). Release
+  0.3.1 (2026-12-17) lifted the hold; before it, release PRs stayed draft
+  and nothing was tagged or published. The 0.3.0 tag resolved to an older
+  package source, so 0.3.1 is the first resolving tag that carries the
+  current work (see CHANGELOG).
+- `KeychainCredentialStore` and the demo that uses it ship in 0.3.1; the
+  0.3.0 tag resolved to older source without them. They are not in 0.2.0.
+  An app pinning 0.2.0 must use `LingoSpeak.setCredential(_:)` instead.
 - iOS acceptance needs a physical device. An earlier simulator run is
   reported as 8 skipped, 7 failed and 0 counted. No in-repo record
   cites those counts, so they are unverified here. Simulator results
