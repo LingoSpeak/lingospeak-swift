@@ -40,8 +40,10 @@ import LingoSpeakCore
 /// With a voice agent, the agent's audio player is the clock. The pump pulls each reply frame a
 /// little ahead of the player, schedules the frame's audio at an exact time on the player's
 /// timeline, and hands the frame out when the player is heard reaching that time, so the picture
-/// and the sound come from one timeline. A frame drawn late moves the rest of the reply later on
-/// the timeline rather than being skipped, so no audio is lost.
+/// and the sound come from one timeline. The reply's place on the timeline is fixed once it
+/// starts and never moves: a frame drawn late still has its sound scheduled back to back with
+/// the sound before it, and its picture is dropped when the sound has already been heard too
+/// long ago, so the mouth catches up instead of the voice stopping.
 ///
 /// Otherwise, with ``Pacing/realtime``, the pump ticks 25 times a second. While a reply plays, each
 /// tick pulls the reply's next frame at the playout clock: the seconds since the reply's first frame
@@ -82,8 +84,14 @@ public actor AvatarEngine {
     /// reaching it, which covers the device's render-ahead and the pump's own delays.
     static let leadSeconds = 0.06
     /// With a player as the clock: how far ahead of the player the frames' audio is kept
-    /// scheduled. The pictures wait for the player, so this adds no offset between them.
-    static let aheadSeconds = 0.16
+    /// scheduled. The pictures wait for the player, so this adds no offset between them and
+    /// no delay to the first word, which still starts at ``leadSeconds``. Keeping a second
+    /// of sound scheduled ahead absorbs a drawn-late frame without the player running dry.
+    static let aheadSeconds = 1.0
+    /// With a player as the clock: a picture whose sound was already heard more than this
+    /// long ago when it would be shown is dropped instead, so the mouth is back within
+    /// this lag after a stall. The sound still plays, back to back with its neighbours.
+    static let latePictureSeconds = 0.08
     /// With a player as the clock: how often the pump looks at it.
     static let drivenTick: Duration = .milliseconds(5)
 
@@ -386,12 +394,16 @@ public actor AvatarEngine {
 
     /// One tick with a player as the clock.
     ///
-    /// Pictures whose audio the player is heard reaching are handed out. Then reply frames are
-    /// pulled while their audio starts within ``aheadSeconds`` of the player, and each frame's
-    /// audio is scheduled at its place on the timeline: the reply's start (no earlier than
-    /// ``leadSeconds`` from now, and after the audio already scheduled) plus the frame's audio
-    /// time. The engine is asked for the reply's next frame only, so it never skips one; a frame
-    /// drawn late moves the rest of the reply later instead.
+    /// Pictures whose audio the player is heard reaching are handed out, except a picture
+    /// whose sound was heard more than ``latePictureSeconds`` ago, which is dropped so the
+    /// mouth catches up. Then reply frames are pulled while the audio already scheduled
+    /// ends within ``aheadSeconds`` of the player, and each frame's audio is scheduled back
+    /// to back after the audio already scheduled, at its place on the timeline: the reply's
+    /// start plus the frame's audio time, and never before the end of the previous frame's
+    /// sound. That start is fixed once the reply starts. A frame drawn late is scheduled at
+    /// the end of the previous sound (already due, so the player plays it as soon as it can)
+    /// rather than moving the whole reply later and leaving silence inside it, and the
+    /// engine is asked for the reply's next frame only, so no frame's sound is skipped.
     private func drivenStep(
         _ handle: OpaquePointer, output: any PlayoutOutput, now: ContinuousClock.Instant
     ) {
@@ -414,6 +426,13 @@ public actor AvatarEngine {
             showUntil >= time.sample
         {
             driven.pending.removeFirst()
+            if !first.endsReply,
+                reading.heard - time.sample > Self.latePictureSeconds * time.rate
+            {
+                // The sound is already heard well past this picture: drop the picture
+                // (the last one holds) and keep only pictures back in step with the sound.
+                continue
+            }
             publish(first)
             if first.audioTime != nil {
                 driven.stall.noteFrame(at: now)
@@ -428,8 +447,7 @@ public actor AvatarEngine {
         var pulled = 0
         while pulled < 16 {
             if driven.replyActive, !driven.needsAnchor,
-                driven.anchor + driven.nextTime * driven.rate
-                    > reading.output + Self.aheadSeconds * reading.rate
+                driven.scheduledThrough > reading.output + Self.aheadSeconds * reading.rate
             {
                 break
             }
@@ -468,18 +486,24 @@ public actor AvatarEngine {
                 driven.replyActive = true
                 driven.needsAnchor = false
             }
-            var start = driven.anchor + audioTime * driven.rate
-            let earliest = reading.output + Self.leadSeconds * driven.rate
-            if start < earliest {
-                // The frame was drawn after its sound was due: the rest of the reply moves later,
-                // with a moment of silence, rather than losing this frame's sound.
-                driven.anchor += earliest - start
-                start = earliest
-            }
+            // The reply's start never moves once set. This frame's sound goes back to
+            // back after the sound already scheduled: at its own place on the timeline
+            // when that is still ahead of it, otherwise at the end of the previous sound,
+            // which the player plays as soon as it can. No silence is inserted inside the
+            // reply for a late frame, and no frame's sound is skipped.
+            let start = max(
+                driven.anchor + audioTime * driven.rate, driven.scheduledThrough)
             output.schedule(frame.audio, at: start)
             driven.scheduledThrough = start + Double(frame.audio.frameLength)
             driven.nextTime = audioTime + 0.04
-            driven.pending.append(frame.playing(at: start, rate: driven.rate))
+            if frame.endsReply
+                || reading.heard - start <= Self.latePictureSeconds * driven.rate
+            {
+                driven.pending.append(frame.playing(at: start, rate: driven.rate))
+            }
+            // Otherwise the picture is already too late for its sound: it is dropped
+            // (the last picture holds) while its sound plays above, so the mouth
+            // catches up within ``latePictureSeconds`` instead of lagging for good.
             if frame.endsReply {
                 driven.replyActive = false
             }
