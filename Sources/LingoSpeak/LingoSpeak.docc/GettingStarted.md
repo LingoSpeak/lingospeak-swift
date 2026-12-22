@@ -40,7 +40,7 @@ it. `scripts/bootstrap.sh` builds `Frameworks/LingoSpeakCore.xcframework` from t
 by the required `LINGOSPEAK_RUNTIME` environment variable (there is no default path):
 
 ```sh
-scripts/bootstrap.sh
+LINGOSPEAK_RUNTIME=/path/to/lingospeak-runtime scripts/bootstrap.sh
 ```
 
 That only takes effect if you point the `LingoSpeakCore` binary target back at
