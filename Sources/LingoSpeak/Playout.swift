@@ -105,8 +105,9 @@ struct DrivenPlayout {
     var replyActive = false
     /// Whether the next reply frame starts a new place on the timeline (after a reset).
     var needsAnchor = true
-    /// The player time at which the reply's time 0 plays. Moves later when a frame is drawn late,
-    /// so that the frame keeps its audio instead of being skipped.
+    /// The player time at which the reply's time 0 plays. Set once when the reply takes its
+    /// place on a timeline and never moved afterwards: a frame drawn late keeps its audio
+    /// back to back with the previous frame's, and only its picture may be dropped.
     var anchor = 0.0
     /// The rate of the player's timeline for the reply.
     var rate = 0.0
