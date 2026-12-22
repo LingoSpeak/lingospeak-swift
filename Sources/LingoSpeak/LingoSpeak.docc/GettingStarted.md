@@ -14,7 +14,7 @@ Add the package to your app's `Package.swift`, or in Xcode as a package dependen
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/LingoSpeak/lingospeak-swift-sdk.git", from: "0.4.2"),
+    .package(url: "https://github.com/LingoSpeak/lingospeak-swift-sdk.git", from: "0.5.0"),
 ],
 targets: [
     .executableTarget(
@@ -170,14 +170,13 @@ lingospeak models pull default                # installs the default voice model
 ls ~/Library/Application\ Support/LingoSpeak/models   # verify the models are there
 ```
 
-Without the voice models in that folder, `VoiceAgent` cannot start. This step is a prerequisite
-you have to arrange with LingoSpeak before using the voice agent; the avatar-only engine surface
-does not need it.
+Without the voice models in that folder, `VoiceAgent` cannot start. Installing them is a
+prerequisite for using the voice agent; the avatar-only engine surface does not need it.
 
 The default preset downloads about 3.3 GB, plus unpacking and checksum checking. How long that
 takes depends on your connection; it is a one-time install, and re-running the install
 keeps files that are already right. If you set
-``VoiceAgent/Config/modelsDirectory``, point it at the folder the pull installed into.
+``VoiceAgent/Config/modelsDirectory``, point it at the folder the install used.
 
 ```swift
 let agent = VoiceAgent(avatar: engine)

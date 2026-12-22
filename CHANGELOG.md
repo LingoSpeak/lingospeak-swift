@@ -5,6 +5,15 @@ project follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-22
+
+### Added
+
+- `VoiceModels.install(into:progress:)` installs the default voice models the voice
+  agent needs, into the default models folder or one you choose. It reports the folder
+  used, the artifact ids installed and the total bytes, and keeps files that are
+  already right on a re-run.
+
 ## [0.4.2] - 2026-12-22
 
 ### Fixed

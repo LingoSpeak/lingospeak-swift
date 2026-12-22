@@ -28,12 +28,11 @@ The package runs entirely on the device on macOS and iOS.
 - Xcode 27, or a Swift 6.x toolchain.
 - A LingoSpeak API key or runtime token for the avatar library and metering.
 - The voice models for `VoiceAgent` (macOS only), pre-installed in
-  `~/Library/Application Support/LingoSpeak/models` before the first `agent.start()`. The Swift
-  SDK has no in-SDK model installer yet, and the models are not part of this package: they are
-  installed separately with the LingoSpeak runtime CLI supplied by LingoSpeak. If you have been
-  given that CLI, run `lingospeak models pull default` (about 3.3 GB to download, plus unpacking
-  and checksum checking; how long it takes depends on your connection, and re-running it keeps
-  files that are already correct). Verify the result with
+  `~/Library/Application Support/LingoSpeak/models` before the first `agent.start()`. The models
+  are not part of this package. Install them with `VoiceModels.install()` from the SDK, or, if you
+  have been given the LingoSpeak runtime CLI, run `lingospeak models pull default`
+  (about 3.3 GB to download, plus unpacking and checksum checking; how long it takes depends on
+  your connection, and re-running it keeps files that are already correct). Verify the result with
   `ls ~/Library/Application\ Support/LingoSpeak/models`. Without the voice models, `VoiceAgent`
   cannot start; the avatar-only engine surface does not need them. See
   [Quickstart](#quickstart) below.
@@ -72,7 +71,7 @@ Then depend on it from your app:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/LingoSpeak/lingospeak-swift-sdk.git", from: "0.4.2"),
+    .package(url: "https://github.com/LingoSpeak/lingospeak-swift-sdk.git", from: "0.5.0"),
 ],
 targets: [
     .executableTarget(
@@ -89,22 +88,26 @@ Binary releases are cut by the maintainers; see `CHANGELOG.md` for what changed 
 
 ## Quickstart
 
-Before the first `agent.start()` (macOS only), install the voice models. The Swift SDK has no
-in-SDK model installer yet: the models are installed separately with the LingoSpeak runtime CLI
-supplied by LingoSpeak, which is not part of this package. If you have been given that CLI, pull
-the default models with it:
+Before the first `agent.start()` (macOS only), install the voice models. They are not part of the
+package. Install them from the SDK, into the default folder or one you choose:
+
+```swift
+try await VoiceModels.install()   // or VoiceModels.install(into: someModelsFolder)
+```
+
+If you have been given the LingoSpeak runtime CLI, it can pull the same default models:
 
 ```sh
 lingospeak models pull default                # installs the default voice models (checksums checked)
 ls ~/Library/Application\ Support/LingoSpeak/models   # verify the models are there
 ```
 
-Without the voice models, `VoiceAgent` cannot start. Arrange this install with LingoSpeak before
-using the voice agent; the avatar-only engine surface below does not need it.
+Without the voice models, `VoiceAgent` cannot start. Install them before using the voice agent;
+the avatar-only engine surface below does not need them.
 
 The default preset downloads about 3.3 GB, plus unpacking and checksum checking. How long that
-takes depends on your connection; it is a one-time install, and re-running
-`lingospeak models pull default` keeps files that are already right. `VoiceAgent` loads the models
+takes depends on your connection; it is a one-time install, and re-running the install
+keeps files that are already right. `VoiceAgent` loads the models
 from `~/Library/Application\ Support/LingoSpeak/models` by default (or from
 `VoiceAgent.Config.modelsDirectory`, if you set one).
 
@@ -184,9 +187,10 @@ To run it you also need:
   exception, passing those paths to the SDK explicitly.
 - The voice models in `~/Library/Application Support/LingoSpeak/models`, the folder
   `VoiceAgent` loads by default. If they are not there yet, install them before running the
-  demo, as in [Quickstart](#quickstart): `lingospeak models pull default` with the runtime CLI
-  supplied by LingoSpeak (about 3.3 GB; the Swift SDK has no in-SDK model installer yet, and
-  arranging that CLI is a prerequisite — the demo cannot pull the models by itself).
+  demo, as in [Quickstart](#quickstart): `VoiceModels.install()` from the SDK, or
+  `lingospeak models pull default` with the runtime CLI supplied by LingoSpeak (about 3.3 GB).
+  The demo cannot pull the models by itself, so arranging the install beforehand is a
+  prerequisite.
 - A credential: an `ls_` API key or an `lst_` runtime token, set in the demo's Settings sheet
   (kept in the keychain) or with `LINGOSPEAK_API_KEY` in the environment, which wins over the
   keychain. It covers the avatar library, downloads and metering; without one the demo still
@@ -307,7 +311,7 @@ this list.
 
 ## Status
 
-Version 0.4.2, macOS and iOS. The engine is a closed-source binary, fetched by SwiftPM as a
+Version 0.5.0, macOS and iOS. The engine is a closed-source binary, fetched by SwiftPM as a
 remote binary target with a checksum, so consumers need no runtime checkout and no GitHub
 authentication for the binary; see Install. macOS has the full voice agent. iOS is avatar-only
 (device and simulator slices, no voice agent surface), and iOS support is not yet proven on a
