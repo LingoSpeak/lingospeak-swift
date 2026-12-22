@@ -5,12 +5,16 @@ project follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-22
+
 ### Fixed
 
 - A frame drawn late during a reply no longer inserts silence into the
   reply or pushes the rest of the reply later. Its sound plays back to
   back with the previous frame's sound, and its picture is dropped when
   it would show too long after its sound, so the mouth catches up.
+- Fixed model extraction for packages that store a model as a single
+  file instead of a folder, so those packages open correctly.
 
 ## [0.3.1] - 2026-12-17
 

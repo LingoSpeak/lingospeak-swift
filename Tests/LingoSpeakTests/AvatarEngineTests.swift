@@ -66,9 +66,10 @@ final class AvatarEngineTests: XCTestCase {
         output.stop()
         await engine.shutdown()
 
-        // The current runtime drains its look-ahead after the flush, so the
-        // reply carries five tail frames beyond the two seconds of fed speech.
-        XCTAssertEqual(shown.count, 55, "reply frames: \(shown.count); stats: \(stats)")
+        // The current runtime drains its look-ahead after the flush, and the
+        // reply then eases to rest over a ten-frame fade tail, so the reply
+        // carries ten tail frames beyond the two seconds of fed speech.
+        XCTAssertEqual(shown.count, 60, "reply frames: \(shown.count); stats: \(stats)")
         XCTAssertEqual(stats.framesSkipped, 0)
         for (index, frame) in shown.enumerated() {
             XCTAssertEqual(frame.rate, 24_000)
