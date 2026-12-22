@@ -15,6 +15,11 @@ through the avatar, with no network. The user can interrupt the avatar by speaki
 
 The LingoSpeakUI library adds `AvatarView`, a SwiftUI view that shows an engine's frames.
 
+The engine itself is a closed-source binary (`LingoSpeakCore.xcframework`, downloaded and
+checksum-verified by SwiftPM); this package is the Swift wrapper around it. The full voice agent
+is available on macOS only. On iOS the package is avatar-only, and iOS support is not yet proven
+on a physical device.
+
 ```swift
 import LingoSpeak
 import LingoSpeakUI
@@ -70,8 +75,3 @@ AvatarView(engine: engine)
 - ``CredentialStore``
 - ``KeychainCredentialStore``
 - ``CredentialStoreError``
-
-### Evaluation snapshots
-
-- ``EvalSnapshot``
-- ``FramePullRecord``

@@ -33,12 +33,13 @@ targets:
       base:
         PRODUCT_NAME: LingoSpeakDemo
         PRODUCT_BUNDLE_IDENTIFIER: ai.lingospeak.demo
-        MARKETING_VERSION: "0.1.0"
+        MARKETING_VERSION: "0.4.0"
         CURRENT_PROJECT_VERSION: "1"
         INFOPLIST_FILE: LingoSpeakDemo/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_ENTITLEMENTS: LingoSpeakDemo/LingoSpeakDemo.entitlements
         # Ad-hoc signature: the app runs on this Mac without a developer account.
+        # Set your own signing identity before distributing the demo.
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: "-"
         DEVELOPMENT_TEAM: ""

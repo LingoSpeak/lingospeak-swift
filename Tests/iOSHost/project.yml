@@ -44,7 +44,7 @@ targets:
       base:
         PRODUCT_NAME: LingoSpeakTestHost
         PRODUCT_BUNDLE_IDENTIFIER: ai.lingospeak.testhost
-        MARKETING_VERSION: "0.1.0"
+        MARKETING_VERSION: "0.4.0"
         CURRENT_PROJECT_VERSION: "1"
         INFOPLIST_FILE: LingoSpeakTestHost/Info.plist
         GENERATE_INFOPLIST_FILE: NO

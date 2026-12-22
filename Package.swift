@@ -5,7 +5,7 @@ let package = Package(
     name: "LingoSpeak",
     platforms: [
         .macOS(.v14),
-        // The v0.3.1 binary carries iOS device and simulator slices, avatar-only on iOS; the voice agent remains macOS-only.
+        // The binary carries iOS device and simulator slices, avatar-only on iOS; the voice agent remains macOS-only.
         .iOS(.v17),
     ],
     products: [
@@ -13,9 +13,8 @@ let package = Package(
         .library(name: "LingoSpeakUI", targets: ["LingoSpeakUI"]),
     ],
     targets: [
-        // The runtime's C library, downloaded from its public mirror (scripts/release.sh);
-        // the identical zip is the v0.3.1 GitHub release asset. The mirror URL needs no
-        // GitHub authentication, unlike the private release asset.
+        // The runtime's C library, a closed-source binary downloaded from the URL below;
+        // SwiftPM verifies its checksum and needs no GitHub authentication for it.
         // For a local runtime build instead, scripts/bootstrap.sh builds it into Frameworks/,
         // which git ignores; point this target back at that path locally, uncommitted.
         .binaryTarget(

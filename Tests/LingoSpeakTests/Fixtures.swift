@@ -40,7 +40,7 @@ enum Fixtures {
     static let maria = dataFolder.appending(path: "packages/maria.lsavatar")
 
     /// A recorded English sentence: "I would like a cup of green tea with milk, please."
-    static let speech = dataFolder.appending(path: "voice-local-spike/inputs/s01.wav")
+    static let speech = dataFolder.appending(path: "test-speech.wav")
 
     /// Whether a file or folder exists.
     static func exists(_ url: URL) -> Bool {

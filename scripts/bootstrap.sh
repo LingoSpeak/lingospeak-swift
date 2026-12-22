@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 # Builds LingoSpeakCore.xcframework from the LingoSpeak runtime into Frameworks/.
 #
-# Usage: scripts/bootstrap.sh            (from any directory)
-# The runtime checkout defaults to ~/Development/lingospeak-runtime; set LINGOSPEAK_RUNTIME to use
-# another one.
+# Usage: LINGOSPEAK_RUNTIME=/path/to/lingospeak-runtime scripts/bootstrap.sh
+# The runtime checkout must be given explicitly through LINGOSPEAK_RUNTIME;
+# there is no default path.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-RUNTIME="${LINGOSPEAK_RUNTIME:-$HOME/Development/lingospeak-runtime}"
+RUNTIME="${LINGOSPEAK_RUNTIME:-}"
+if [ -z "$RUNTIME" ]; then
+    echo "error: set LINGOSPEAK_RUNTIME to a lingospeak-runtime checkout" >&2
+    exit 1
+fi
 BUILD="$RUNTIME/scripts/build-xcframework.sh"
 OUTPUT="$ROOT/Frameworks/LingoSpeakCore.xcframework"
 

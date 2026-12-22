@@ -14,7 +14,7 @@ Add the package to your app's `Package.swift`, or in Xcode as a package dependen
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/LingoSpeak/lingospeak-swift.git", from: "0.3.1"),
+    .package(url: "https://github.com/LingoSpeak/lingospeak-swift-sdk.git", from: "0.4.0"),
 ],
 targets: [
     .executableTarget(
@@ -28,19 +28,16 @@ targets: [
 ```
 
 The package wraps the LingoSpeak runtime, a C library built as `LingoSpeakCore.xcframework`.
-Since version 0.2.0 that binary ships prebuilt: the `LingoSpeakCore` target in `Package.swift`
-is a remote binary target, so SwiftPM downloads
-`https://pub-17189915983c46f9a0dc3af5bccb7eac.r2.dev/releases/v0.3.1/LingoSpeakCore.xcframework.zip`
-from the public mirror and verifies its checksum against `Package.swift`. The identical zip is
-also the `v0.3.1` release asset of this repository. No runtime checkout is needed, and no GitHub
-authentication is needed for the binary; this repository is private, so git credentials are
-still needed to clone or depend on the package source.
+The engine is a closed-source binary: its source is not part of this package. The
+`LingoSpeakCore` target in `Package.swift` is a remote binary target, so SwiftPM downloads the
+prebuilt binary from the URL in `Package.swift` and verifies its checksum against
+`Package.swift`. No runtime checkout and no GitHub authentication are needed for the binary.
 
 #### Build the binary locally (development)
 
 Runtime developers can build the binary from a checkout of the runtime instead of downloading
-it. `scripts/bootstrap.sh` builds `Frameworks/LingoSpeakCore.xcframework` from the runtime in
-`~/Development/lingospeak-runtime` by default, or from `$LINGOSPEAK_RUNTIME`:
+it. `scripts/bootstrap.sh` builds `Frameworks/LingoSpeakCore.xcframework` from the runtime named
+by the required `LINGOSPEAK_RUNTIME` environment variable (there is no default path):
 
 ```sh
 scripts/bootstrap.sh
@@ -51,8 +48,7 @@ That only takes effect if you point the `LingoSpeakCore` binary target back at
 committed manifest always uses the downloaded binary.
 
 The package needs macOS 14 or later. The shipped `LingoSpeakCore.xcframework` is a universal
-library (arm64 and x86_64), and `scripts/release.sh` refuses a release binary that is not
-both. The engine defaults in ``EngineOptions`` are nevertheless oriented to Apple silicon: the
+library (arm64 and x86_64). The engine defaults in ``EngineOptions`` are nevertheless oriented to Apple silicon: the
 visual model defaults to ``ComputeUnits/cpuAndNeuralEngine``. On a Mac without a Neural Engine,
 set `EngineOptions.visualCompute` to ``ComputeUnits/cpuOnly`` or ``ComputeUnits/cpuAndGPU``.
 
@@ -62,12 +58,6 @@ The avatar library, downloads and metering need a credential.
 
 During development, set `LINGOSPEAK_API_KEY` in the environment and you are done. That fallback
 is development-only: it is only as secret as the shell it runs in, so never ship it.
-
-> **Release note:** ``KeychainCredentialStore``, ``LingoSpeak/saveCredential(_:to:)``,
-> ``LingoSpeak/loadCredential(from:)`` and ``LingoSpeak/clearCredential(from:)`` are included in
-> release 0.3.1. If you pin version 0.2.0, do not copy the keychain
-> sample below — it will not compile against 0.2.0. Use ``LingoSpeak/setCredential(_:)`` instead
-> (shown after the sample).
 
 A shipped app never holds the API key (`ls_...`): anyone can extract it from the app binary and
 spend against the account. Instead, the app's own server mints a short-lived runtime token
@@ -167,16 +157,18 @@ A ``VoiceAgent`` does this for you.
 #### Install the voice models first
 
 The voice models must be installed before the first `agent.start()`; they are not part of the
-package, and the Swift SDK has no in-SDK model installer yet. Install the runtime CLI from the
-sibling runtime repository — its [README](https://github.com/LingoSpeak/lingospeak-runtime/blob/main/README.md)
-describes the CLI, and its [docs/VOICE.md](https://github.com/LingoSpeak/lingospeak-runtime/blob/main/docs/VOICE.md)
-describes the voice stacks and the model catalogue — then pull the default models:
+package, and the Swift SDK has no in-SDK model installer yet. The models are installed separately
+with the LingoSpeak runtime CLI supplied by LingoSpeak (not this package): if you have been given
+that CLI, pull the default models with it:
 
 ```sh
-cargo install --path crates/lingospeak-cli   # in a runtime checkout; puts `lingospeak` on your PATH
 lingospeak models pull default                # installs the default voice models (checksums checked)
 ls ~/Library/Application\ Support/LingoSpeak/models   # verify the models are there
 ```
+
+Without the voice models in that folder, `VoiceAgent` cannot start. This step is a prerequisite
+you have to arrange with LingoSpeak before using the voice agent; the avatar-only engine surface
+does not need it.
 
 The default preset downloads about 3.3 GB, plus unpacking and checksum checking. How long that
 takes depends on your connection; it is a one-time install, and re-running
@@ -219,6 +211,13 @@ AvatarEngine.quiesceAll()      // in applicationWillTerminate
 
 ### Run the demo
 
-The repository's `Examples/LingoSpeakDemo` is a macOS app that puts this together: it fetches Maria,
-shows her with a frame rate overlay, and talks with you through the microphone. Its Xcode project
-is generated from `project.yml`, and it builds with `xcodebuild`; the README has the commands.
+The repository's `Examples/LingoSpeakDemo` is a macOS app that puts this together. It opens a
+local avatar package by default (Maria's, if it is already installed on this Mac — see
+`--avatar` below) or an avatar downloaded from your organization's library with a credential,
+shows it with a frame rate overlay, and talks with you through the microphone. To run it you need
+XcodeGen, an avatar package plus the shared encoder resource, the voice models for the voice
+agent, a credential for library downloads and metering, and microphone permission (or a WAV file
+via `--input-wav`). Its Xcode project is generated from `project.yml`, and it builds with
+`xcodebuild`; the README's Demo section lists every prerequisite and the commands. On iOS there
+is no demo app: the SDK is avatar-only there, and that support is not yet proven on a physical
+device.
