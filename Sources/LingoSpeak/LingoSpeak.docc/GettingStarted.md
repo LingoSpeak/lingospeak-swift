@@ -157,9 +157,13 @@ A ``VoiceAgent`` does this for you.
 #### Install the voice models first
 
 The voice models must be installed before the first `agent.start()`; they are not part of the
-package, and the Swift SDK has no in-SDK model installer yet. The models are installed separately
-with the LingoSpeak runtime CLI supplied by LingoSpeak (not this package): if you have been given
-that CLI, pull the default models with it:
+package. Install them from the SDK, into the default folder or one you choose:
+
+```swift
+try await VoiceModels.install()   // or VoiceModels.install(into: someModelsFolder)
+```
+
+If you have been given the LingoSpeak runtime CLI, it can pull the same default models:
 
 ```sh
 lingospeak models pull default                # installs the default voice models (checksums checked)
@@ -171,8 +175,8 @@ you have to arrange with LingoSpeak before using the voice agent; the avatar-onl
 does not need it.
 
 The default preset downloads about 3.3 GB, plus unpacking and checksum checking. How long that
-takes depends on your connection; it is a one-time install, and re-running
-`lingospeak models pull default` keeps files that are already right. If you set
+takes depends on your connection; it is a one-time install, and re-running the install
+keeps files that are already right. If you set
 ``VoiceAgent/Config/modelsDirectory``, point it at the folder the pull installed into.
 
 ```swift
