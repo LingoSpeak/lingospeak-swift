@@ -1,0 +1,127 @@
+# Public checks for lingospeak-swift.
+#
+# Adapted from the workflow deleted in 9f9aa96 (which proved only the
+# macOS resolve/build/test path against the remote binary target).
+# This workflow proves the full documented check list from the README
+# "Checks (run locally)" section: macOS resolve/build/test, the
+# consumer verification script, both DocC catalogs, the generic iOS
+# device and simulator builds, the package test suite on an iOS
+# simulator, and the credential-store proof inside the iOS test host.
+#
+# No job needs a private repository, service, corpus, credential, or
+# local runtime checkout: the engine binary is the checksum-pinned
+# remote binary target in Package.swift, and the test suite skips
+# (never fails) tests whose inputs are not installed on the runner.
+# The iOS builds are compile/link proofs only; iOS support is not yet
+# proven on a physical device.
+#
+# Package.swift declares swift-tools-version 6.0, so the runner must
+# provide a Swift 6 toolchain; macos-15's default Xcode toolchain does.
+
+name: Swift checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: macOS resolve, build and test
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain (must be Swift 6.x for swift-tools 6.0)
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Resolve package (downloads LingoSpeakCore, checksum-verified by SwiftPM)
+        run: swift package resolve
+
+      - name: swift build
+        run: swift build
+
+      - name: swift test
+        run: swift test
+
+  consumer:
+    name: Consumer verification
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: verify-consumer.sh (fetch pinned zip, check slices, offline scratch consumer build)
+        run: scripts/verify-consumer.sh --report verify-consumer-report.json
+
+      - name: Show consumer report
+        if: always()
+        run: cat verify-consumer-report.json
+
+      - name: Upload consumer report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-consumer-report
+          path: verify-consumer-report.json
+
+  docc:
+    name: DocC documentation builds
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build LingoSpeak documentation
+        run: xcodebuild docbuild -scheme LingoSpeak -destination 'platform=macOS'
+
+      - name: Build LingoSpeakUI documentation
+        run: xcodebuild docbuild -scheme LingoSpeakUI -destination 'platform=macOS'
+
+  ios:
+    name: iOS builds and simulator tests
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain (must be Swift 6.x for swift-tools 6.0)
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Build for generic iOS device (compile/link proof only, no physical device)
+        run: xcodebuild build -scheme LingoSpeak-Package -destination 'generic/platform=iOS'
+
+      - name: Build for generic iOS simulator
+        run: xcodebuild build -scheme LingoSpeak-Package -destination 'generic/platform=iOS Simulator'
+
+      - name: Pick an available iPhone simulator
+        run: |
+          SIM_ID=$(xcrun simctl list devices available | grep -E 'iPhone' | head -n 1 | sed -E 's/.*\(([0-9A-Fa-f-]{36})\).*/\1/')
+          echo "Picked simulator id: $SIM_ID"
+          echo "SIM_ID=$SIM_ID" >> "$GITHUB_ENV"
+
+      - name: Test on iOS simulator
+        run: xcodebuild test -scheme LingoSpeak-Package -destination "platform=iOS Simulator,id=$SIM_ID"
+
+      - name: Install XcodeGen if missing
+        run: command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
+
+      - name: Credential-store tests inside the iOS test host
+        working-directory: Tests/iOSHost
+        run: |
+          xcodegen generate
+          xcodebuild test -project LingoSpeakTestHost.xcodeproj -scheme LingoSpeakTestHost \
+            -destination "platform=iOS Simulator,id=$SIM_ID" \
+            -only-testing:LingoSpeakIOSHostTests/CredentialStoreTests
