@@ -84,7 +84,7 @@ targets: [
 ]
 ```
 
-Binary releases are cut by the maintainers; see `CHANGELOG.md` for what changed in each version.
+Binary releases are cut by the maintainers; see the GitHub Releases page for what changed in each version.
 
 ## Quickstart
 
@@ -258,8 +258,8 @@ frame-copier tests run on the simulator exactly as on macOS.
 
 ## Checks (run locally)
 
-This repository uses no GitHub Actions. Run every check locally before
-pushing or merging:
+This repository has a GitHub Actions workflow (`.github/workflows/swift-checks.yml`). Run every
+check locally as well before pushing or merging:
 
 ```sh
 swift package resolve

@@ -339,7 +339,7 @@ public actor VoiceAgent {
                 return true
             case .value(let json):
                 guard let event = VoiceEvent(json: json) else {
-                    Log.agent.debug("an agent event was not read: \(json, privacy: .public)")
+                    Log.agent.debug("an agent event was not read: \(json, privacy: .private)")
                     continue
                 }
                 switch event {

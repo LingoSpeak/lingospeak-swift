@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The settings sheet: the voice, the stack, the persona and the API key.
+/// The settings sheet: the voice, the stack, the persona and the runtime token.
 ///
 /// The key goes straight to the keychain. The field is cleared once it is saved, and the key is
 /// never shown again.
@@ -42,11 +42,14 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    SecureField("API key", text: $keyDraft, prompt: Text("ls_..."))
+                    SecureField("Runtime token", text: $keyDraft, prompt: Text("lst_..."))
                     HStack {
                         Button("Save to Keychain") {
+                            let trimmed = keyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
                             settings.storeKey(keyDraft)
-                            keyDraft = ""
+                            if !trimmed.isEmpty, !trimmed.hasPrefix("ls_") {
+                                keyDraft = ""
+                            }
                         }
                         .disabled(keyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         Button("Remove", role: .destructive) {
@@ -56,9 +59,10 @@ struct SettingsView: View {
                         Spacer()
                     }
                 } header: {
-                    Text("API key")
+                    Text("Runtime token")
                 } footer: {
                     VStack(alignment: .leading, spacing: 4) {
+                        Text("Paste a short-lived runtime token (lst_...). A long-lived API key (ls_...) never belongs in an app and is rejected; for local development pass it through the LINGOSPEAK_API_KEY environment variable instead.")
                         Text(keyStatus)
                         if let message = settings.keyMessage {
                             Text(message)
@@ -85,9 +89,9 @@ struct SettingsView: View {
         case .environment:
             return "LINGOSPEAK_API_KEY is set in the environment, and it is used instead of the keychain."
         case .keychain:
-            return "A key is stored in the keychain. It meters sessions and opens the avatar library."
+            return "A runtime token is stored in the keychain. It meters sessions and opens the avatar library."
         case .none:
-            return "No key: local avatars work without metering, and the library is closed."
+            return "No runtime token: local avatars work without metering, and the library is closed."
         }
     }
 }

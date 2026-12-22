@@ -155,7 +155,7 @@ final class DemoModel {
     /// Lists the organization's avatars. Needs a credential.
     func loadLibrary() async {
         guard applyCredential() != .none else {
-            libraryProblem = "Add an API key in Settings to see your organization's avatars."
+            libraryProblem = "Add a runtime token in Settings to see your organization's avatars."
             return
         }
         isLoadingLibrary = true
@@ -174,7 +174,7 @@ final class DemoModel {
         guard let index = library.firstIndex(where: { $0.id == id }), library[index].progress == nil
         else { return }
         guard applyCredential() != .none else {
-            libraryProblem = "Add an API key in Settings to download avatars."
+            libraryProblem = "Add a runtime token in Settings to download avatars."
             return
         }
         library[index].progress = -1
@@ -441,7 +441,10 @@ final class DemoModel {
             LingoSpeak.setCredential(nil)
             return .environment
         case .keychain:
-            guard let key = settings.storedKey() else { return .none }
+            guard let key = settings.storedKey() else {
+                LingoSpeak.setCredential(nil)
+                return .none
+            }
             LingoSpeak.setCredential(key)
             return .keychain
         case .none:

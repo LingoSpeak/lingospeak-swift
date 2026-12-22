@@ -24,7 +24,7 @@ struct ContentView: View {
                 } label: {
                     Label("Settings", systemImage: "gearshape")
                 }
-                .help("Voice, stack, persona and API key")
+                .help("Voice, stack, persona and runtime token")
                 .disabled(model.isScripted)
             }
         }

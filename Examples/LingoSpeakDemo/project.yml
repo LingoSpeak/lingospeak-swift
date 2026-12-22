@@ -39,11 +39,16 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_ENTITLEMENTS: LingoSpeakDemo/LingoSpeakDemo.entitlements
         # Ad-hoc signature: the app runs on this Mac without a developer account.
-        # Set your own signing identity before distributing the demo.
+        # Set your own signing identity before distributing the demo. The hardened
+        # runtime below takes effect once a non-ad-hoc identity is configured (Xcode
+        # disables it under ad-hoc signing). No keychain-access-groups entitlement is
+        # declared: with an empty development team it requires a provisioning profile
+        # and the demo build fails; add $(AppIdentifierPrefix)ai.lingospeak.demo
+        # together with a real team when signing stops being ad-hoc.
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: "-"
         DEVELOPMENT_TEAM: ""
-        ENABLE_HARDENED_RUNTIME: NO
+        ENABLE_HARDENED_RUNTIME: YES
         COMBINE_HIDPI_IMAGES: YES
         ENABLE_PREVIEWS: NO
 

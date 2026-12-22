@@ -24,7 +24,7 @@ on a physical device.
 import LingoSpeak
 import LingoSpeakUI
 
-LingoSpeak.setCredential("ls_...")
+LingoSpeak.setCredential("lst_...")
 let maria = try AvatarPackage(url: try await Avatars.fetch(id: "maria"))
 let engine = try await AvatarEngine.open(maria)
 let agent = VoiceAgent(avatar: engine)
