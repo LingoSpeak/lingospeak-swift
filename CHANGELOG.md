@@ -3,6 +3,15 @@
 All notable changes to the LingoSpeak Swift SDK are recorded here. This
 project follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Fixed
+
+- A frame drawn late during a reply no longer inserts silence into the
+  reply or pushes the rest of the reply later. Its sound plays back to
+  back with the previous frame's sound, and its picture is dropped when
+  it would show too long after its sound, so the mouth catches up.
+
 ## [0.3.1] - 2026-12-17
 
 ### Fixed
