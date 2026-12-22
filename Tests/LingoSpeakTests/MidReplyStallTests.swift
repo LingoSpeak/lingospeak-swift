@@ -498,4 +498,212 @@ final class MidReplyStallTests: XCTestCase {
     func testStalledEventDecodes() {
         XCTAssertEqual(EngineEvent(json: #"{"event":"stalled"}"#), .stalled)
     }
+
+    // MARK: - Driven playout never inserts silence for a late frame
+
+    /// A player-paced output whose timeline only moves when the test moves
+    /// it, so a slow draw and a stall are exact: advancing the timeline
+    /// without scheduling is a frame drawn that much late, whatever the
+    /// machine's load. Scheduled intervals are recorded as called.
+    private final class FakeDrivenOutput: PlayoutOutput, @unchecked Sendable {
+        private let lock = NSLock()
+        private var position = 0.0
+        private var rate = 16_000.0
+        private var generation = 0
+        private var intervals: [(start: Double, end: Double)] = []
+
+        func reading() -> PlayoutReading? {
+            lock.lock()
+            defer { lock.unlock() }
+            return PlayoutReading(
+                output: position, heard: position, rate: rate, generation: generation)
+        }
+
+        func prepare(rate: Double) -> PlayoutReading? {
+            lock.lock()
+            self.rate = rate
+            defer { lock.unlock() }
+            return PlayoutReading(
+                output: position, heard: position, rate: rate, generation: generation)
+        }
+
+        func schedule(_ audio: AVAudioPCMBuffer, at sample: Double) {
+            lock.lock()
+            intervals.append((sample, sample + Double(audio.frameLength)))
+            lock.unlock()
+        }
+
+        func flush() {
+            lock.lock()
+            generation += 1
+            lock.unlock()
+        }
+
+        func advance(seconds: Double) {
+            lock.lock()
+            position += seconds * rate
+            lock.unlock()
+        }
+
+        var heard: Double {
+            lock.lock()
+            defer { lock.unlock() }
+            return position
+        }
+
+        var scheduledIntervals: [(start: Double, end: Double)] {
+            lock.lock()
+            defer { lock.unlock() }
+            return intervals
+        }
+
+        /// The heard position in seconds.
+        var positionSeconds: Double { heard / rate }
+
+        /// The end of the last scheduled sound, in seconds (0 if none).
+        var scheduledThroughSeconds: Double {
+            lock.lock()
+            defer { lock.unlock() }
+            return (intervals.last?.end ?? 0) / rate
+        }
+    }
+
+    /// Shown reply frames with the fake player's heard position when each
+    /// arrived, so a picture's lag behind its sound is exact.
+    private final class DrivenFrameLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: [(frame: AvatarFrame, heard: Double)] = []
+
+        func append(_ frame: AvatarFrame, heard: Double) {
+            lock.lock()
+            items.append((frame, heard))
+            lock.unlock()
+        }
+
+        var snapshot: [(frame: AvatarFrame, heard: Double)] {
+            lock.lock()
+            defer { lock.unlock() }
+            return items
+        }
+    }
+
+    /// Polls in real time until `condition` holds, at most `seconds`.
+    private func waitUntil(
+        _ seconds: Double, _ what: String, _ condition: () -> Bool
+    ) async throws {
+        let deadline = ContinuousClock.now + .seconds(Int(seconds))
+        while ContinuousClock.now < deadline {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTFail("timed out waiting for \(what)")
+    }
+
+    /// Lets the pump tick at the current fake position, so every picture due
+    /// at that position has been handed out before the timeline moves again.
+    private func settleDriven() async throws {
+        try await Task.sleep(for: .milliseconds(150))
+    }
+
+    /// With a player as the clock, a reply whose frames are drawn slow
+    /// (the timeline runs 1.5 times too fast for 2 s of reply) and then
+    /// stall outright (one 500 ms jump) never has silence inserted inside
+    /// it: every frame's sound is scheduled back to back with the previous
+    /// frame's, the reply's start never moves, and a picture that would
+    /// show more than 80 ms after its sound is dropped instead of shown,
+    /// so the pictures are back within 80 ms of the sound once the stall
+    /// is absorbed (drawn ahead) or skipped over.
+    func testDrivenPlayoutInsertsNoSilenceWhenFramesRunLate() async throws {
+        let engine = try await Fixtures.openMaria(pacing: .realtime)
+        let output = FakeDrivenOutput()
+        await engine.attachOutput(output)
+        let frames = await engine.frames()
+        let log = DrivenFrameLog()
+        let collector = Task {
+            for await frame in frames where frame.audioTime != nil {
+                log.append(frame, heard: output.heard)
+            }
+        }
+        let folder = try Fixtures.temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let tone = try Fixtures.writeTone(seconds: 6, rate: 16_000, into: folder)
+        let fed = try AudioFileReader.read(tone, sampleRate: 16_000).samples
+        await engine.feed(fed, sampleRate: 16_000)
+        await engine.flushTail()
+
+        // The reply takes its place and the pump draws ahead into its buffer.
+        try await waitUntil(15, "the first scheduled frame") {
+            !output.scheduledIntervals.isEmpty
+        }
+        try await settleDriven()
+
+        // Slow draw: the timeline runs 1.5 times the reply's pace (60 ms
+        // per 40 ms frame) until about 2 s of the reply has been drawn.
+        for _ in 0..<34 {
+            let before = output.scheduledIntervals.count
+            output.advance(seconds: 0.06)
+            try await waitUntil(10, "a frame scheduled in the slow phase") {
+                output.scheduledIntervals.count > before
+            }
+            try await settleDriven()
+        }
+
+        // One 500 ms stall: the player's timeline runs on 500 ms past the
+        // end of all scheduled sound with no new frame drawn, so the next
+        // frames drawn are late by at least that much however full the
+        // draw-ahead buffer was.
+        let stallTarget = output.scheduledThroughSeconds + 0.5
+        output.advance(seconds: stallTarget - output.positionSeconds)
+        let stallHeard = output.heard
+        try await settleDriven()
+
+        // Back to the reply's pace until the reply's last frame is shown.
+        var steps = 0
+        while steps < 400 {
+            steps += 1
+            output.advance(seconds: 0.04)
+            try await settleDriven()
+            if log.snapshot.contains(where: { $0.frame.endsReply }) { break }
+        }
+        let intervals = output.scheduledIntervals
+        let shown = log.snapshot
+        await engine.shutdown()
+        collector.cancel()
+
+        XCTAssertGreaterThanOrEqual(intervals.count, 150, "scheduled frames: \(intervals.count)")
+        XCTAssertTrue(
+            shown.contains { $0.frame.endsReply }, "the reply's last frame was never shown")
+
+        // Zero added silent samples inside the reply, and the reply's start
+        // never moved: the first sound starts one lead after the player
+        // position at which the reply was anchored, and every later sound
+        // starts where the previous one ended.
+        XCTAssertEqual(intervals.first?.start ?? -1, 960, accuracy: 0.5)
+        for (previous, next) in zip(intervals, intervals.dropFirst()) {
+            XCTAssertEqual(
+                next.start - previous.end, 0, accuracy: 0.5,
+                "silence inserted between scheduled frames at \(previous.end)")
+        }
+
+        // No picture is shown more than 80 ms after the player's heard
+        // position reached its sound (the closing frame is exempt: it ends
+        // the reply), and at least one ordinary picture is back in step
+        // after the stall jump.
+        let afterStall = shown.filter { $0.heard >= stallHeard }
+        for entry in afterStall where !entry.frame.endsReply {
+            let time = try XCTUnwrap(entry.frame.playoutTime)
+            let lag = (entry.heard - time.sample) / time.rate
+            XCTAssertLessThanOrEqual(
+                lag, 0.0805, "a picture shown \(lag * 1000) ms after its sound, after the stall")
+        }
+        XCTAssertTrue(
+            afterStall.contains { !$0.frame.endsReply },
+            "no ordinary picture was shown after the stall")
+        // The stall forced late pictures: some scheduled sounds' pictures
+        // were dropped rather than shown late, while every sound scheduled.
+        let shownOrdinary = shown.filter { !$0.frame.endsReply }.count
+        XCTAssertLessThan(
+            shownOrdinary, intervals.count - 1,
+            "late pictures were shown instead of dropped (shown \(shownOrdinary), scheduled \(intervals.count))")
+    }
 }
