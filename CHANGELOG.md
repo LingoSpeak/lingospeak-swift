@@ -5,6 +5,13 @@ project follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-22
+
+### Fixed
+
+- The demo no longer stores long-lived API keys; it accepts only short-lived
+  runtime tokens.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added
