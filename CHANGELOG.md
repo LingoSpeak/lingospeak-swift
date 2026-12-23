@@ -5,6 +5,21 @@ project follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-23
+
+### Added
+
+- The engine binary is now built from runtime 0.2.91, which can play a
+  package's idle stretches back and forth as a walking idle when the
+  package asks for it. Packages without the new fields play as before.
+
+### Changed
+
+- On macOS the binary no longer bundles ONNX Runtime or the voice
+  toolkit statically. Mac apps using the kit must ship
+  `libonnxruntime.dylib` and `libsherpa-onnx-c-api.dylib` with the app.
+  The iOS slices are unchanged in this respect.
+
 ## [0.5.1] - 2026-12-22
 
 ### Fixed
