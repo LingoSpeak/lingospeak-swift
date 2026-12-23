@@ -14,6 +14,16 @@ final class FrameCopier {
     private var poolHeight = 0
     private var formats: [UInt32: AVAudioFormat] = [:]
 
+    /// Drops the pixel-buffer pool, returning its idle IOSurface buffers at once instead
+    /// of holding them until the owning engine deinitialises. Buffers still held by
+    /// handed-out frames stay alive until their holders let go; the next copy makes a
+    /// fresh pool if the engine is somehow used again.
+    func releasePool() {
+        pool = nil
+        poolWidth = 0
+        poolHeight = 0
+    }
+
     /// Copies `frame`. Throws when a buffer cannot be made.
     func copy(_ frame: ls_frame) throws -> AvatarFrame {
         let pixelBuffer = try copyPicture(frame)

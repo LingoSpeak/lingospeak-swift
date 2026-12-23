@@ -14,7 +14,7 @@ Add the package to your app's `Package.swift`, or in Xcode as a package dependen
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/LingoSpeak/lingospeak-swift-sdk.git", from: "0.5.1"),
+    .package(url: "https://github.com/LingoSpeak/lingospeak-swift-sdk.git", from: "0.5.2"),
 ],
 targets: [
     .executableTarget(

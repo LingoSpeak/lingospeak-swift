@@ -283,6 +283,7 @@ public actor AvatarEngine {
         }
         ls_engine_close(handle)
         owned = nil
+        copier.releasePool()
     }
 
     /// Ends every engine and agent of the process: their metering sessions send their last
@@ -312,6 +313,7 @@ public actor AvatarEngine {
             ls_engine_close(owned.pointer)
             self.owned = nil
             closePending = false
+            copier.releasePool()
         }
     }
 
