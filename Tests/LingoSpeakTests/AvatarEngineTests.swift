@@ -105,8 +105,8 @@ final class AvatarEngineTests: XCTestCase {
             let frame = entry.element
             XCTAssertTrue(frame.isIdle)
             XCTAssertFalse(frame.endsReply)
-            XCTAssertEqual(frame.width, 512)
-            XCTAssertEqual(frame.height, 512)
+            XCTAssertEqual(frame.width, engine.package.width)
+            XCTAssertEqual(frame.height, engine.package.height)
             XCTAssertEqual(Int(frame.audio.frameLength), Int(frame.audioRate) / 25)
             XCTAssertTrue(Fixtures.samples(of: frame.audio).allSatisfy { $0 == 0 })
         }
@@ -156,8 +156,8 @@ final class AvatarEngineTests: XCTestCase {
             XCTAssertEqual(frame.audio.format.sampleRate, rate)
             XCTAssertEqual(frame.audio.format.channelCount, 1)
             XCTAssertEqual(Int(frame.audio.frameLength), samplesPerFrame)
-            XCTAssertEqual(frame.width, 512)
-            XCTAssertEqual(frame.height, 512)
+            XCTAssertEqual(frame.width, engine.package.width)
+            XCTAssertEqual(frame.height, engine.package.height)
             XCTAssertEqual(CVPixelBufferGetPixelFormatType(frame.pixelBuffer), kCVPixelFormatType_32BGRA)
             XCTAssertNotNil(CVPixelBufferGetIOSurface(frame.pixelBuffer))
         }
