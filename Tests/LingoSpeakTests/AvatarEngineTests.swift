@@ -115,6 +115,19 @@ final class AvatarEngineTests: XCTestCase {
         }
     }
 
+    /// With upright explicitly requested, idle frames carry the whole source frame size.
+    func testUprightFramesCarrySourceSize() async throws {
+        let engine = try await Fixtures.openMaria(pacing: .unpaced, frameMode: .upright)
+        let frames = await engine.frames()
+        let collected = await Fixtures.collect(frames, timeout: .seconds(10), limit: 3)
+        await engine.shutdown()
+        XCTAssertEqual(collected.count, 3)
+        for entry in collected {
+            XCTAssertEqual(entry.element.width, 720)
+            XCTAssertEqual(entry.element.height, 1280)
+        }
+    }
+
     /// The streams end when the engine shuts down, and the engine does nothing afterwards.
     func testShutdownEndsTheStreams() async throws {
         let engine = try await Fixtures.openMaria(pacing: .realtime)

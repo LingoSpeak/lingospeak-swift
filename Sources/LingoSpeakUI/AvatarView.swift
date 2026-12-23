@@ -16,10 +16,11 @@ import SwiftUI
 ///             let engine: AvatarEngine
 ///
 ///             var body: some View {
-///         // Size the view from the package: a square package is 512 by 512, an upright
-///         // one (such as the served Maria) is its whole 720 by 1280 source frame.
+///         // Square by default (512 by 512). An engine opened with frameMode upright
+///         // returns the whole source frame instead (720 by 1280 for the served
+///         // Maria); size such a view from the frames' width and height.
 ///         AvatarView(engine: engine, showsFrameRate: true)
-///             .frame(width: CGFloat(engine.package.width), height: CGFloat(engine.package.height))
+///             .frame(width: 512, height: 512)
 ///     }
 /// }
 /// ```

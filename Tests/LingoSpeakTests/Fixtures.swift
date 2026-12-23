@@ -65,12 +65,14 @@ enum Fixtures {
     /// decisions when given (simulated time in tests); the real clock otherwise.
     static func openMaria(
         pacing: Pacing,
+        frameMode: FrameMode = .square,
         clock: (@Sendable () -> ContinuousClock.Instant)? = nil
     ) async throws -> AvatarEngine {
         let package = try mariaPackage()
         do {
             return try await AvatarEngine.open(
-                package, options: EngineOptions(pacing: pacing, metering: false),
+                package,
+                options: EngineOptions(pacing: pacing, metering: false, frameMode: frameMode),
                 clock: clock ?? { ContinuousClock.now })
         } catch LingoSpeakError.notFound(let message) {
             throw XCTSkip("an input of the avatar engine is missing: \(message)")
