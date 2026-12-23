@@ -20,7 +20,7 @@ let package = Package(
         .binaryTarget(
             name: "LingoSpeakCore",
             url: "https://downloads.lingospeak.ai/releases/v0.5.2/LingoSpeakCore.xcframework.zip",
-            checksum: "8f8ff4ee9f9af2b0ff3a97784f478889c00a4fc068118f28627f903eba22f936"
+            checksum: "d67d6c86592deb08be42896d64805bcb61ba9484d87beb46ac1acefc79e34259"
         ),
         .target(
             name: "LingoSpeak",
