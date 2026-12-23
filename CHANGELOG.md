@@ -9,7 +9,7 @@ project follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
-- The engine binary is now built from runtime 0.2.95, which can play a
+- The engine binary is now built from runtime 0.2.96, which can play a
   package's idle stretches back and forth as a walking idle when the
   package asks for it, and decodes package frames lazily in a windowed
   cache. Packages without the new fields play as before.
