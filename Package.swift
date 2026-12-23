@@ -19,8 +19,8 @@ let package = Package(
         // which git ignores; point this target back at that path locally, uncommitted.
         .binaryTarget(
             name: "LingoSpeakCore",
-            url: "https://pub-17189915983c46f9a0dc3af5bccb7eac.r2.dev/releases/v0.5.2/LingoSpeakCore.xcframework.zip",
-            checksum: "6b4e35046da3ec063efcc118c758b2e2d1479b091fb63e18298301a52bb1c5e5"
+            url: "https://downloads.lingospeak.ai/releases/v0.5.2/LingoSpeakCore.xcframework.zip",
+            checksum: "8f8ff4ee9f9af2b0ff3a97784f478889c00a4fc068118f28627f903eba22f936"
         ),
         .target(
             name: "LingoSpeak",
