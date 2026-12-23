@@ -9,9 +9,13 @@ project follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
-- The engine binary is now built from runtime 0.2.91, which can play a
+- The engine binary is now built from runtime 0.2.94, which can play a
   package's idle stretches back and forth as a walking idle when the
-  package asks for it. Packages without the new fields play as before.
+  package asks for it, and decodes package frames lazily in a windowed
+  cache. Packages without the new fields play as before.
+- Engines can return upright frames: set `EngineOptions.frameMode` to
+  `.upright` to receive the package's whole source frame instead of the
+  square picture. Square remains the default for every package.
 
 ## [0.5.1] - 2026-12-22
 
