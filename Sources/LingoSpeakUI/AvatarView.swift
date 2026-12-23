@@ -12,10 +12,13 @@ import SwiftUI
 /// A SwiftUI view that shows an `AvatarEngine`'s frames.
 ///
 /// ```swift
-/// struct ContentView: View {
-///     let engine: AvatarEngine
+///     struct ContentView: View {
+///             let engine: AvatarEngine
 ///
-///     var body: some View {
+///             var body: some View {
+///         // Square by default (512 by 512). An engine opened with frameMode upright
+///         // returns the whole source frame instead (720 by 1280 for the served
+///         // Maria); size such a view from the frames' width and height.
 ///         AvatarView(engine: engine, showsFrameRate: true)
 ///             .frame(width: 512, height: 512)
 ///     }

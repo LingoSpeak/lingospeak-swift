@@ -105,13 +105,26 @@ final class AvatarEngineTests: XCTestCase {
             let frame = entry.element
             XCTAssertTrue(frame.isIdle)
             XCTAssertFalse(frame.endsReply)
-            XCTAssertEqual(frame.width, 512)
-            XCTAssertEqual(frame.height, 512)
+            XCTAssertEqual(frame.width, engine.package.width)
+            XCTAssertEqual(frame.height, engine.package.height)
             XCTAssertEqual(Int(frame.audio.frameLength), Int(frame.audioRate) / 25)
             XCTAssertTrue(Fixtures.samples(of: frame.audio).allSatisfy { $0 == 0 })
         }
         if let first = collected.first, let last = collected.last {
             XCTAssertGreaterThanOrEqual(last.at - first.at, .milliseconds(9 * 40) * 0.9)
+        }
+    }
+
+    /// With upright explicitly requested, idle frames carry the whole source frame size.
+    func testUprightFramesCarrySourceSize() async throws {
+        let engine = try await Fixtures.openMaria(pacing: .unpaced, frameMode: .upright)
+        let frames = await engine.frames()
+        let collected = await Fixtures.collect(frames, timeout: .seconds(10), limit: 3)
+        await engine.shutdown()
+        XCTAssertEqual(collected.count, 3)
+        for entry in collected {
+            XCTAssertEqual(entry.element.width, 720)
+            XCTAssertEqual(entry.element.height, 1280)
         }
     }
 
@@ -156,8 +169,8 @@ final class AvatarEngineTests: XCTestCase {
             XCTAssertEqual(frame.audio.format.sampleRate, rate)
             XCTAssertEqual(frame.audio.format.channelCount, 1)
             XCTAssertEqual(Int(frame.audio.frameLength), samplesPerFrame)
-            XCTAssertEqual(frame.width, 512)
-            XCTAssertEqual(frame.height, 512)
+            XCTAssertEqual(frame.width, engine.package.width)
+            XCTAssertEqual(frame.height, engine.package.height)
             XCTAssertEqual(CVPixelBufferGetPixelFormatType(frame.pixelBuffer), kCVPixelFormatType_32BGRA)
             XCTAssertNotNil(CVPixelBufferGetIOSurface(frame.pixelBuffer))
         }

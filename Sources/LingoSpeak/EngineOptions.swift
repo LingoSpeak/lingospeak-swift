@@ -16,6 +16,23 @@ public enum Pacing: Sendable, Equatable {
     }
 }
 
+/// Which picture dimensions an engine returns.
+public enum FrameMode: Sendable, Equatable {
+    /// The square picture (512 by 512), for every package. The default: nothing
+    /// changes for any package unless upright is requested explicitly.
+    case square
+    /// The package's whole source frame at native size (720 by 1280 for the
+    /// served Maria package), with the painted face at its source position.
+    case upright
+
+    var code: UInt32 {
+        switch self {
+        case .square: return 0
+        case .upright: return 1
+        }
+    }
+}
+
 /// The processors Core ML may use for one of the engine's models.
 public enum ComputeUnits: Sendable, Equatable {
     /// The CPU alone.
@@ -72,6 +89,10 @@ public struct EngineOptions: Sendable, Equatable {
     /// behind it are ready when their slots open. Zero shows each reply's first frame as soon as it
     /// is drawn. At most 16.
     public var playoutBufferFrames: Int
+    /// Which picture dimensions the engine returns. Default ``FrameMode/square``:
+    /// every package returns the square picture unless ``FrameMode/upright`` is
+    /// requested explicitly. Frames always carry their own width and height.
+    public var frameMode: FrameMode
 
     /// Options with the defaults, changed where an argument is given.
     public init(
@@ -83,7 +104,8 @@ public struct EngineOptions: Sendable, Equatable {
         sdkName: String = "lingospeak-swift",
         sdkVersion: String = LingoSpeak.version,
         osVersion: String = EngineOptions.currentOSVersion,
-        playoutBufferFrames: Int = 2
+        playoutBufferFrames: Int = 2,
+        frameMode: FrameMode = .square
     ) {
         self.pacing = pacing
         self.encoderCompute = encoderCompute
@@ -94,6 +116,7 @@ public struct EngineOptions: Sendable, Equatable {
         self.sdkVersion = sdkVersion
         self.osVersion = osVersion
         self.playoutBufferFrames = playoutBufferFrames
+        self.frameMode = frameMode
     }
 
     /// The version of the running operating system, as `major.minor.patch`.
@@ -115,6 +138,7 @@ public struct EngineOptions: Sendable, Equatable {
         // A negative count is sent as an impossible one, so the runtime refuses it as a bad argument.
         options.playout_buffer_frames =
             playoutBufferFrames < 0 ? UInt32.max : UInt32(clamping: playoutBufferFrames)
+        options.frame_mode = frameMode.code
         return try Runtime.withOptionalCString(encoderResource?.path(percentEncoded: false)) {
             resource in
             try sdkName.withCString { name in
