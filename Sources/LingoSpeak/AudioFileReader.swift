@@ -36,7 +36,8 @@ public enum AudioFileReader {
             throw LingoSpeakError.internalFailure("no buffer for \(chunk) frames of audio")
         }
         var mono: [Float] = []
-        mono.reserveCapacity(Int(file.length))
+        // The header's length is only a hint, so it does not size a huge allocation.
+        mono.reserveCapacity(Int(min(file.length, 1 << 24)))
         // One read may return fewer frames than asked for, so read until one returns none.
         while true {
             do {
