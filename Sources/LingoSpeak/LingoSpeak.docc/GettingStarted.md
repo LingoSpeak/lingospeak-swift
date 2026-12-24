@@ -14,7 +14,7 @@ Add the package to your app's `Package.swift`, or in Xcode as a package dependen
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/LingoSpeak/lingospeak-swift-sdk.git", from: "0.5.2"),
+    .package(url: "https://github.com/LingoSpeak/lingospeak-swift-sdk.git", from: "0.5.3"),
 ],
 targets: [
     .executableTarget(
@@ -135,6 +135,14 @@ with ``AvatarEngine/flushTail()``:
 
 ```swift
 await engine.feed(speech, sampleRate: 24_000)   // mono float32 at any rate
+await engine.flushTail()
+```
+
+To feed a sound file, read it with ``AudioFileReader``:
+
+```swift
+let speech = try AudioFileReader.read(url)
+await engine.feed(speech.samples, sampleRate: Int(speech.sampleRate))
 await engine.flushTail()
 ```
 

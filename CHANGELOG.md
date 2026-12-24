@@ -5,6 +5,19 @@ project follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-23
+
+### Added
+
+- `AudioFileReader.read(_:sampleRate:)` reads an audio file into mono
+  float32 samples, optionally converted to another rate.
+
+### Fixed
+
+- Reading an audio file returns all of its frames. Some files, such as
+  mono float32 WAV, lost the end, which also affected
+  `VoiceAgent` input from a file.
+
 ## [0.5.2] - 2026-12-23
 
 ### Added

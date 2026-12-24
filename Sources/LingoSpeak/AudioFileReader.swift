@@ -1,22 +1,27 @@
 import AVFoundation
 import Foundation
 
-/// Reads audio files into mono float32 samples.
-enum AudioFileReader {
+/// Reads audio files into mono float32 samples, ready for ``AvatarEngine/feed(_:sampleRate:)``.
+public enum AudioFileReader {
     /// Mono samples and their rate.
-    struct Samples: Sendable {
+    public struct Samples: Sendable {
         /// Mono float32 samples.
-        var samples: [Float]
+        public var samples: [Float]
         /// Their rate in hertz.
-        var sampleRate: Double
+        public var sampleRate: Double
 
         /// The length in seconds.
-        var duration: Double { sampleRate > 0 ? Double(samples.count) / sampleRate : 0 }
+        public var duration: Double { sampleRate > 0 ? Double(samples.count) / sampleRate : 0 }
     }
 
-    /// Reads the audio file at `url` (WAV, or any format Core Audio reads), mixing its channels
-    /// down to mono. With `sampleRate`, the audio is converted to that rate.
-    static func read(_ url: URL, sampleRate target: Double? = nil) throws -> Samples {
+    /// Reads the whole audio file at `url`, mixing its channels down to mono.
+    ///
+    /// - Parameters:
+    ///   - url: A WAV file, or any format Core Audio reads.
+    ///   - target: The rate to convert to, in hertz. `nil` keeps the file's own rate.
+    /// - Throws: ``LingoSpeakError/notFound(_:)`` when the file cannot be opened as audio,
+    ///   ``LingoSpeakError/internalFailure(_:)`` when reading or converting it fails.
+    public static func read(_ url: URL, sampleRate target: Double? = nil) throws -> Samples {
         let file: AVAudioFile
         do {
             file = try AVAudioFile(forReading: url)
@@ -26,18 +31,26 @@ enum AudioFileReader {
             )
         }
         let format = file.processingFormat
-        let length = AVAudioFrameCount(clamping: file.length)
-        guard length > 0 else { return Samples(samples: [], sampleRate: format.sampleRate) }
-        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: length) else {
-            throw LingoSpeakError.internalFailure("no buffer for \(length) frames of audio")
+        let chunk: AVAudioFrameCount = 65_536
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: chunk) else {
+            throw LingoSpeakError.internalFailure("no buffer for \(chunk) frames of audio")
         }
-        do {
-            try file.read(into: buffer)
-        } catch {
-            throw LingoSpeakError.internalFailure(
-                "\(url.lastPathComponent) could not be read: \(error.localizedDescription)")
+        var mono: [Float] = []
+        // The header's length is only a hint, so it does not size a huge allocation.
+        mono.reserveCapacity(Int(min(file.length, 1 << 24)))
+        // One read may return fewer frames than asked for, so read until one returns none.
+        while true {
+            do {
+                try file.read(into: buffer)
+            } catch {
+                // Some decoders report the end of the file as an error.
+                if file.framePosition >= file.length { break }
+                throw LingoSpeakError.internalFailure(
+                    "\(url.lastPathComponent) could not be read: \(error.localizedDescription)")
+            }
+            if buffer.frameLength == 0 { break }
+            mono.append(contentsOf: try mixDown(buffer))
         }
-        let mono = try mixDown(buffer)
         guard let target, target != format.sampleRate else {
             return Samples(samples: mono, sampleRate: format.sampleRate)
         }
