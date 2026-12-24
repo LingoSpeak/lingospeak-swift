@@ -33,7 +33,11 @@ enum DataLocations {
 
     /// The audio encoder that the avatar engine reads.
     static var encoderResource: URL {
-        packagesFolder.appending(path: "feathertalk-encoder.lsres", directoryHint: .notDirectory)
+        let files = (try? FileManager.default.contentsOfDirectory(at: packagesFolder, includingPropertiesForKeys: nil)) ?? []
+        // The first by name of the Core ML resources.
+        return files.filter { $0.pathExtension == "lsres" && !$0.lastPathComponent.contains("onnx") }
+            .min { $0.lastPathComponent < $1.lastPathComponent }
+            ?? packagesFolder.appending(path: "lingospeak-encoder.lsres", directoryHint: .notDirectory)
     }
 
     /// The voice models: voice activity, speech to text, the language model and speech.

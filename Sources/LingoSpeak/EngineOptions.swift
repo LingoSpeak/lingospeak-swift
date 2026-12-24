@@ -75,7 +75,7 @@ public struct EngineOptions: Sendable, Equatable {
     /// billed through it, and it needs a credential (``LingoSpeak/setCredential(_:)`` or
     /// `LINGOSPEAK_API_KEY`). Default `true`.
     public var metering: Bool
-    /// The shared audio encoder resource (`feathertalk-encoder.lsres`). `nil` uses the one in
+    /// The shared audio encoder resource (an `.lsres` file). `nil` uses the one the package names, in
     /// `~/Library/Application Support/LingoSpeak/packages`.
     public var encoderResource: URL?
     /// The SDK's name, reported to metering. Default `lingospeak-swift`.

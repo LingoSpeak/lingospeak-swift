@@ -170,22 +170,22 @@ final class DecodingTests: XCTestCase {
     #endif
 
     func testAvatarBuildResourcesMatchTheLibraryListing() throws {
-        // Maria's feathertalk build as the production catalogue lists it, encoder included.
+        // Maria's build as a library listing gives it, encoder included.
         let json = #"""
             [{"id":"maria","name":"Maria","preview_url":null,
-              "engines":[{"engine":"feathertalk","platform":"macos","version":"1",
+              "engines":[{"engine":"lingospeak","platform":"macos","version":"1",
                 "size_bytes":1234567,
                 "sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                "resources":[{"id":"feathertalk-encoder","version":"1",
+                "resources":[{"id":"lingospeak-encoder","version":"1",
                   "sha256":"1deab2f5afd5e755a460fea9e4db1013ceb7a25252f16615f36f63ad9ab834c6",
                   "size_bytes":13544599}]}]}]
             """#
         let avatars = try Runtime.decode([AvatarSummary].self, from: json)
         let build = try XCTUnwrap(avatars.first?.engines.first)
-        XCTAssertEqual(build.engine, "feathertalk")
+        XCTAssertEqual(build.engine, "lingospeak")
         XCTAssertEqual(build.resources.count, 1)
         let resource = try XCTUnwrap(build.resources.first)
-        XCTAssertEqual(resource.id, "feathertalk-encoder")
+        XCTAssertEqual(resource.id, "lingospeak-encoder")
         XCTAssertEqual(resource.version, "1")
         XCTAssertEqual(
             resource.sha256, "1deab2f5afd5e755a460fea9e4db1013ceb7a25252f16615f36f63ad9ab834c6")
@@ -194,7 +194,7 @@ final class DecodingTests: XCTestCase {
         // A build the listing gives no resources still reads, with none.
         let bare = #"""
             [{"id":"maria","name":"Maria","preview_url":null,
-              "engines":[{"engine":"feathertalk","platform":"macos","version":"1",
+              "engines":[{"engine":"lingospeak","platform":"macos","version":"1",
                 "size_bytes":1234567,
                 "sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}]
             """#

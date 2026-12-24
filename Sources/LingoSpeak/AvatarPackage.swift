@@ -18,7 +18,7 @@ public struct AvatarPackage: Sendable, Equatable {
     public let id: String
     /// The avatar's name, such as `Maria`.
     public let name: String
-    /// The engine that draws the avatar, such as `feathertalk`.
+    /// The engine that draws the avatar, such as `lingospeak`.
     public let engine: String
     /// The width of the frames, in pixels.
     public let width: Int

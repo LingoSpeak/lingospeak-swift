@@ -5,6 +5,17 @@ project follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-24
+
+### Fixed
+
+- Every avatar now blinks with its own eyes.
+
+### Changed
+
+- The engine is named `lingospeak` in library requests; avatar packages you
+  already have open unchanged.
+
 ## [0.5.3] - 2026-12-23
 
 ### Added
