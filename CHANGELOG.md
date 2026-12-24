@@ -10,6 +10,7 @@ project follows [Keep a Changelog](https://keepachangelog.com/).
 ### Fixed
 
 - Every avatar now blinks with its own eyes.
+- Stopping a reply no longer breaks up an upright picture.
 
 ### Changed
 
