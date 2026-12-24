@@ -33,7 +33,7 @@
 #                            mode fills this in from the checkout; --publish-only reads it
 #                            from here (the notes say "recorded at build time" when unset).
 #   MIRROR_BASE_URL          public base URL of the downloads mirror, for example
-#                            https://pub-<hash>.r2.dev (bucket lingospeak-downloads).
+#                            https://downloads.lingospeak.ai (bucket lingospeak-downloads).
 #                            When set, the snippet points at the mirror and publishing
 #                            uploads there too; when unset, the snippet points at the
 #                            GitHub release asset and no mirror upload happens.
