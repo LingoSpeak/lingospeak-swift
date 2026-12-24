@@ -3,7 +3,8 @@ import XCTest
 
 @testable import LingoSpeak
 
-/// Counts the frames read back from files generated here. Nothing is played or recorded.
+/// Counts the frames read back from files made here and checks that they sound to the end.
+/// Nothing is played or recorded.
 final class AudioFileReaderTests: XCTestCase {
     func testReadReturnsEveryFrame() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -18,20 +19,29 @@ final class AudioFileReaderTests: XCTestCase {
                         let count = Int((seconds * rate).rounded())
                         let url = folder.appending(path: "\(Int(rate))-\(channels)-\(count)-\(name)")
                         try write(url, settings, rate, channels, count)
-                        let got = try AudioFileReader.read(url).samples.count
+                        let audio = try AudioFileReader.read(url)
+                        let got = audio.samples.count
                         if got != count { short.append("\(url.lastPathComponent): \(got)/\(count)") }
-                        for target in [16_000.0, 24_000] where target != rate {
+                        XCTAssertEqual(audio.sampleRate, rate, url.lastPathComponent)
+                        XCTAssertEqual(
+                            audio.duration, Double(count) / rate, accuracy: 1e-9, url.lastPathComponent)
+                        assertSoundToTheEnd(audio, url.lastPathComponent)
+                        for target in [16_000.0, 24_000, 44_100, 48_000] where target != rate {
+                            let name = "\(url.lastPathComponent)->\(Int(target))"
                             let want = Double(count) * target / rate
-                            let converted = try AudioFileReader.read(url, sampleRate: target).samples.count
-                            if abs(Double(converted) - want) > 1 {
-                                short.append("\(url.lastPathComponent)->\(Int(target)): \(converted)/\(want)")
+                            let converted = try AudioFileReader.read(url, sampleRate: target)
+                            // The converter rounds the last fraction of a frame either way.
+                            if abs(Double(converted.samples.count) - want) > 1 {
+                                short.append("\(name): \(converted.samples.count)/\(want)")
                             }
+                            XCTAssertEqual(converted.sampleRate, target, name)
+                            assertSoundToTheEnd(converted, name)
                         }
                     }
                 }
             }
         }
-        // There is no MP3 encoder, so the files are silent frames written here, at constant and
+        // There is no MP3 encoder, so these files are silent frames written here, at constant and
         // changing bit rates. Without a Xing header the decoded length is every frame, whole.
         for rate in [16_000, 24_000, 44_100, 48_000] {
             for channels in [1, 2] {
@@ -54,6 +64,48 @@ final class AudioFileReaderTests: XCTestCase {
             }
         }
         XCTAssertEqual(short, [])
+    }
+
+    /// LAME records its delay and padding in the file's first frame. At 44.1 kHz Core Audio removes
+    /// both and the count is the source's; at 16 kHz it leaves up to one 576 frame packet of silence
+    /// behind the last source frame.
+    func testMp3ToneKeepsEveryFrame() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let fixtures = [
+            (name: "mono", base64: MP3ToneFixtures.mp3Mono16k, frames: 16_160, rate: 16_000.0, padding: 576),
+            (name: "stereo", base64: MP3ToneFixtures.mp3Stereo44k, frames: 4_410, rate: 44_100, padding: 0),
+        ]
+        for fixture in fixtures {
+            let url = folder.appending(path: "\(fixture.name).mp3")
+            try XCTUnwrap(Data(base64Encoded: fixture.base64, options: .ignoreUnknownCharacters))
+                .write(to: url)
+            var audio = try AudioFileReader.read(url)
+            XCTAssertEqual(audio.sampleRate, fixture.rate, fixture.name)
+            XCTAssertGreaterThanOrEqual(audio.samples.count, fixture.frames, fixture.name)
+            XCTAssertLessThanOrEqual(audio.samples.count, fixture.frames + fixture.padding, fixture.name)
+            audio.samples = Array(audio.samples.prefix(fixture.frames))
+            assertSoundToTheEnd(audio, fixture.name)
+        }
+    }
+
+    func testAFileThatIsNotAudioIsNotFound() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).wav")
+        try Data("not audio".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertThrowsError(try AudioFileReader.read(url)) { error in
+            guard case LingoSpeakError.notFound = error else {
+                return XCTFail("expected notFound, got \(error)")
+            }
+        }
+    }
+
+    /// The last 5 ms are tone, not padding.
+    private func assertSoundToTheEnd(_ audio: AudioFileReader.Samples, _ name: String) {
+        let tail = audio.samples.suffix(Int(audio.sampleRate / 200))
+        let power = tail.reduce(0) { $0 + $1 * $1 } / Float(max(1, tail.count))
+        XCTAssertGreaterThan(power.squareRoot(), 0.1, "\(name) ends in silence")
     }
 
     private func pcm(_ bits: Int, _ float: Bool) -> [String: Any] {
