@@ -510,6 +510,8 @@ final class DemoModel {
             statusText = "The service refused the metering session"
         case .stalled:
             DemoLog.event("engine_stalled")
+        case .resumed:
+            DemoLog.event("engine_resumed")
         case .failed(let message):
             DemoLog.event("engine_error", ["message": .text(message)])
             statusText = "The engine failed: \(Redactor.redact(message))"

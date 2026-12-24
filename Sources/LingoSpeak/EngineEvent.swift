@@ -10,10 +10,12 @@ public enum EngineEvent: Sendable, Equatable {
     /// The metering service refused the session: no balance, a suspended account, or the
     /// concurrency limit.
     case meteringRefused
-    /// A playing reply delivered no new frame for two seconds. The pump holds
-    /// the last picture through short stalls, then fades it to idle; this event
-    /// fires once per stall, at the start of the fade.
+    /// An open reply has had no new sound for two seconds: its source stopped, or the
+    /// network did. The avatar keeps moving with its mouth closed. Fires once per stall.
     case stalled
+    /// The stall of ``stalled`` is over: sound arrived again, or the reply was flushed or
+    /// interrupted.
+    case resumed
     /// The engine failed and draws no more reply frames. The message is for logs.
     case failed(String)
 
@@ -26,6 +28,7 @@ public enum EngineEvent: Sendable, Equatable {
         case "replyended": self = .replyEnded
         case "meteringrefused": self = .meteringRefused
         case "stalled": self = .stalled
+        case "resumed": self = .resumed
         case "failed", "error": self = .failed(event.string("message") ?? "the engine failed")
         default: return nil
         }

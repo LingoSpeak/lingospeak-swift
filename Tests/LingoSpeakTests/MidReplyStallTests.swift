@@ -497,6 +497,7 @@ final class MidReplyStallTests: XCTestCase {
     /// runtime's name for it decodes to it.
     func testStalledEventDecodes() {
         XCTAssertEqual(EngineEvent(json: #"{"event":"stalled"}"#), .stalled)
+        XCTAssertEqual(EngineEvent(json: #"{"event":"resumed"}"#), .resumed)
     }
 
     // MARK: - Driven playout never inserts silence for a late frame
