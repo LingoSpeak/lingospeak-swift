@@ -1,3 +1,4 @@
+import AudioToolbox
 import AVFoundation
 import Foundation
 
@@ -43,8 +44,14 @@ public enum AudioFileReader {
             do {
                 try file.read(into: buffer)
             } catch {
-                // Some decoders report the end of the file as an error.
-                if file.framePosition >= file.length { break }
+                // Some decoders report the end of the file as an error, which can come before
+                // `length` when that is an estimate.
+                let failure = error as NSError
+                if file.framePosition >= file.length
+                    || (failure.domain == NSOSStatusErrorDomain && failure.code == Int(kAudioFileEndOfFileError))
+                {
+                    break
+                }
                 throw LingoSpeakError.internalFailure(
                     "\(url.lastPathComponent) could not be read: \(error.localizedDescription)")
             }
