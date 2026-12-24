@@ -71,7 +71,7 @@ Then depend on it from your app:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/LingoSpeak/lingospeak-swift-sdk.git", from: "0.5.3"),
+    .package(url: "https://github.com/LingoSpeak/lingospeak-swift-sdk.git", from: "0.5.4"),
 ],
 targets: [
     .executableTarget(
@@ -181,7 +181,7 @@ To run it you also need:
 - XcodeGen (`xcodegen`), to generate the project; the `.xcodeproj` is not committed.
 - An avatar package and the shared encoder beside it. By default the demo looks for Maria's
   package at `~/Library/Application Support/LingoSpeak/packages/maria.lsavatar` with
-  `feathertalk-encoder.lsres` in the same folder; neither is bundled, so install them there
+  its encoder resource (an `.lsres` file) in the same folder; neither is bundled, so install them there
   first, or pass `--avatar <package path>` for a local package elsewhere. The demo is sandboxed
   and reads the real `~/Library/Application Support/LingoSpeak` through a read-only entitlement
   exception, passing those paths to the SDK explicitly.
@@ -311,7 +311,7 @@ this list.
 
 ## Status
 
-Version 0.5.3, macOS and iOS. The engine is a closed-source binary, fetched by SwiftPM as a
+Version 0.5.4, macOS and iOS. The engine is a closed-source binary, fetched by SwiftPM as a
 remote binary target with a checksum, so consumers need no runtime checkout and no GitHub
 authentication for the binary; see Install. macOS has the full voice agent. iOS is avatar-only
 (device and simulator slices, no voice agent surface), and iOS support is not yet proven on a

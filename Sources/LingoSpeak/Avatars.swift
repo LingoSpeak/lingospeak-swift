@@ -38,7 +38,7 @@ public enum Avatars {
     ///   ``LingoSpeakError/internalFailure(_:)`` when the network or the disk fails.
     public static func fetch(
         id: String,
-        engine: String = "feathertalk",
+        engine: String = "lingospeak",
         progress: (@Sendable (DownloadProgress) -> Void)? = nil
     ) async throws -> URL {
         let reporter = progress.map(ProgressReporter.init)
@@ -110,7 +110,7 @@ public struct AvatarSummary: Sendable, Codable, Equatable, Identifiable {
     public struct Build: Sendable, Codable, Equatable {
         /// One shared engine resource a build requires, downloaded with the package.
         public struct Resource: Sendable, Codable, Equatable {
-            /// The resource id, such as `feathertalk-encoder`.
+            /// The resource id, such as `lingospeak-encoder`.
             public var id: String
             /// The resource's version.
             public var version: String
@@ -138,7 +138,7 @@ public struct AvatarSummary: Sendable, Codable, Equatable, Identifiable {
             }
         }
 
-        /// The engine the package is built for, such as `feathertalk`.
+        /// The engine the package is built for, such as `lingospeak`.
         public var engine: String
         /// The platform, such as `macos`.
         public var platform: String
@@ -148,7 +148,7 @@ public struct AvatarSummary: Sendable, Codable, Equatable, Identifiable {
         public var sizeBytes: Int64
         /// The lowercase hex sha256 of the package.
         public var sha256: String
-        /// The shared engine resources this package requires, such as the FeatherTalk encoder.
+        /// The shared engine resources this package requires, such as the audio encoder.
         /// Empty when the library lists none for this build.
         public var resources: [Resource]
 
