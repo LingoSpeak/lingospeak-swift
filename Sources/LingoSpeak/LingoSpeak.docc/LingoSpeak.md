@@ -58,6 +58,7 @@ AvatarView(engine: engine)
 - ``Pacing``
 - ``ComputeUnits``
 - ``AvatarFrame``
+- ``AudioFileReader``
 - ``EngineEvent``
 - ``EngineStats``
 - ``StageStats``

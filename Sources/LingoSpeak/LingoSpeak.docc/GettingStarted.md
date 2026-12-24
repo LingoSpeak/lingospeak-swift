@@ -138,6 +138,14 @@ await engine.feed(speech, sampleRate: 24_000)   // mono float32 at any rate
 await engine.flushTail()
 ```
 
+To feed a sound file, read it with ``AudioFileReader``:
+
+```swift
+let speech = try AudioFileReader.read(url)
+await engine.feed(speech.samples, sampleRate: Int(speech.sampleRate))
+await engine.flushTail()
+```
+
 Each reply frame carries its 40 ms of audio in ``AvatarFrame/audio``, at the rate that was fed.
 Play each frame's audio when you show the frame, and the lips and the sound stay together:
 
