@@ -16,6 +16,9 @@ project follows [Keep a Changelog](https://keepachangelog.com/).
   sound ran out.
 - When a playing reply has no new picture, the last one is held until the next one comes
   or the reply ends. It no longer fades into the resting picture after two seconds.
+  **A reply that is never ended stays frozen: your app has to end it**, with `flushTail()`
+  or `interrupt()`. `stalled` is still sent after two seconds, so you can act on it.
+  `VoiceAgent` ends its own replies when one fails or the agent is stopped.
 
 ## [0.5.4] - 2026-12-24
 

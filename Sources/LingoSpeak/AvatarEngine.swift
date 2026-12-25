@@ -170,7 +170,8 @@ public actor AvatarEngine {
     /// Adds audio to the reply being fed, or starts a reply with it. Returns at once.
     ///
     /// A reply ends when ``flushTail()`` is called, or when 0.6 s of its audio is silent; audio
-    /// after that starts the next reply.
+    /// after that starts the next reply. End every reply, with ``flushTail()`` or ``interrupt()``:
+    /// one that only stops being fed stays open, and may hold its last picture for good.
     ///
     /// A reply's rate is the rate of its first samples, and its frames carry its audio at that
     /// rate. Audio fed to the same reply later at another rate is converted to it.

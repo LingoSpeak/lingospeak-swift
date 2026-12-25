@@ -255,6 +255,9 @@ public actor VoiceAgent {
         subscribers.removeAll()
         if let audio {
             await avatar.detachOutput(audio)
+            // Closing the agent does not end a reply it was speaking, and a reply left open
+            // holds its picture.
+            await avatar.interrupt()
         }
     }
 
@@ -349,6 +352,11 @@ public actor VoiceAgent {
                 case .error(let stage, let message):
                     Log.agent.error(
                         "\(stage, privacy: .public) failed: \(message, privacy: .public)")
+                    // Every failure but the voice detector's drops the reply without ending it,
+                    // and a reply left open holds its picture.
+                    if stage != "vad" {
+                        Task { [avatar] in await avatar.flushTail() }
+                    }
                 default:
                     break
                 }
