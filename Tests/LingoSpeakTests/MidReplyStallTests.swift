@@ -7,15 +7,12 @@ import XCTest
 /// Regression tests for the counted-run-4 glitch class in the frame pump: when
 /// the next reply frame stalls mid-reply, the pump must not present idle (rest)
 /// frames inside the reply and then cut back to speech. Mid-reply, a missing
-/// frame waits and the last picture holds through short stalls; only once a
-/// reply has delivered no new frame for two seconds does the pump raise one
-/// stall event and fade the last picture smoothly to idle, so a producer that
-/// stops for good does not freeze the avatar on a speech picture.
+/// frame waits and the last picture holds, however long; after two seconds the
+/// pump raises one stall event and goes on holding.
 ///
 /// The integration tests drive the pump with a fake clock: stall decisions
-/// read simulated time, so the bound and the fade's frame sequence are pinned
-/// exactly, whatever the machine's load. Real time only bounds how long a
-/// test waits for the next expected frame to arrive.
+/// read simulated time, so the bound is pinned exactly, whatever the machine's
+/// load. Real time only bounds how long a test waits.
 final class MidReplyStallTests: XCTestCase {
 
     // MARK: - Integration (a real engine, a reply that is never flushed)
@@ -132,22 +129,11 @@ final class MidReplyStallTests: XCTestCase {
         return seen[first...]
     }
 
-    /// Idle-family frames (fade steps and plain idle) after speech.
+    /// Idle frames after speech.
     private func idleAfterSpeech(
         _ seen: [(frame: AvatarFrame, at: ContinuousClock.Instant)]
     ) -> [(frame: AvatarFrame, at: ContinuousClock.Instant)] {
         afterSpeech(seen).filter { $0.frame.audioTime == nil && !$0.frame.endsReply }
-    }
-
-    /// Polls in real time until `count` idle-family frames follow speech.
-    private func waitForIdleCount(_ log: FrameLog, _ count: Int) async throws -> Int {
-        let deadline = ContinuousClock.now + .seconds(15)
-        while ContinuousClock.now < deadline {
-            let arrived = idleAfterSpeech(log.snapshot).count
-            if arrived >= count { return arrived }
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        return idleAfterSpeech(log.snapshot).count
     }
 
     /// Polls in real time until `count` stall events were logged.
@@ -196,149 +182,29 @@ final class MidReplyStallTests: XCTestCase {
             "a stall event fired inside the bound")
     }
 
-    /// A producer that stops for good mid-reply: nothing before two simulated
-    /// seconds; at the bound one stall event and the first of five blended
-    /// fade steps (exactly one per 40 ms step), then one plain idle frame per
-    /// step, and still exactly one stall event.
-    func testPermanentStopFadesToIdleWithinBound() async throws {
+    /// A producer that stops for good mid-reply: at two simulated seconds one
+    /// stall event, and no further frame of any kind, then or later.
+    func testPermanentStopHoldsTheLastPicture() async throws {
         let (engine, log, events, clock) = try await feedOpenReply()
         try await waitForSpeechComplete(log)
+        let shown = log.snapshot.count
 
-        clock.advance(.milliseconds(1900))
-        try await settle()
-        XCTAssertEqual(idleAfterSpeech(log.snapshot).count, 0, "fade began before the bound")
-        XCTAssertEqual(events.snapshot.filter { $0.event == .stalled }.count, 0)
-
-        clock.advance(.milliseconds(100))
-        let firstStep = try await waitForIdleCount(log, 1)
-        XCTAssertEqual(firstStep, 1, "no first fade step at the bound")
+        clock.advance(.seconds(2))
         let stallEvents = try await waitForStalledCount(events, 1)
         XCTAssertEqual(stallEvents, 1, "the stall event did not fire at the bound")
 
-        for step in 2...5 {
-            clock.advance(.milliseconds(40))
-            let arrived = try await waitForIdleCount(log, step)
-            XCTAssertEqual(arrived, step, "fade step \(step) did not arrive alone")
-        }
-        clock.advance(.milliseconds(40))
-        let sixth = try await waitForIdleCount(log, 6)
-        XCTAssertEqual(sixth, 6, "plain idle did not follow the fade")
-        clock.advance(.milliseconds(40))
-        let seventh = try await waitForIdleCount(log, 7)
-        XCTAssertEqual(seventh, 7, "plain idle did not continue")
-
+        clock.advance(.seconds(10))
+        try await settle()
         let seen = log.snapshot
         let seenEvents = events.snapshot
         await engine.shutdown()
 
+        XCTAssertEqual(seen.count, shown, "a frame replaced the held picture")
+        XCTAssertEqual(idleAfterSpeech(seen).count, 0, "idle inside an open reply")
         XCTAssertEqual(seenEvents.filter { $0.event == .stalled }.count, 1)
-        let inside = afterSpeech(seen)
-        XCTAssertFalse(inside.contains { $0.frame.endsReply })
-        // The fade is anchored at the last speech picture: its first frame is
-        // that picture unchanged, then the blend progresses toward idle; the
-        // exact blend values are pinned by testBlendInterpolatesExactly below.
-        let lastSpeech = try XCTUnwrap(inside.last { $0.frame.audioTime != nil })
-        let firstFade = try XCTUnwrap(idleAfterSpeech(seen).first)
-        XCTAssertEqual(
-            meanAbsDifference(lastSpeech.frame.pixelBuffer, firstFade.frame.pixelBuffer), 0,
-            "the first fade frame is not anchored at the last speech picture")
     }
 
-    /// The mean per-byte absolute difference of two same-size pictures.
-    private func meanAbsDifference(_ a: CVPixelBuffer, _ b: CVPixelBuffer) -> Double {
-        XCTAssertEqual(CVPixelBufferGetWidth(a), CVPixelBufferGetWidth(b))
-        XCTAssertEqual(CVPixelBufferGetHeight(a), CVPixelBufferGetHeight(b))
-        XCTAssertEqual(CVPixelBufferLockBaseAddress(a, .readOnly), kCVReturnSuccess)
-        defer { CVPixelBufferUnlockBaseAddress(a, .readOnly) }
-        XCTAssertEqual(CVPixelBufferLockBaseAddress(b, .readOnly), kCVReturnSuccess)
-        defer { CVPixelBufferUnlockBaseAddress(b, .readOnly) }
-        guard let baseA = CVPixelBufferGetBaseAddress(a)?.assumingMemoryBound(to: UInt8.self),
-            let baseB = CVPixelBufferGetBaseAddress(b)?.assumingMemoryBound(to: UInt8.self)
-        else { return -1 }
-        let rowBytes = CVPixelBufferGetWidth(a) * 4
-        let height = CVPixelBufferGetHeight(a)
-        var total = 0.0
-        for row in 0..<height {
-            let offsetA = row * CVPixelBufferGetBytesPerRow(a)
-            let offsetB = row * CVPixelBufferGetBytesPerRow(b)
-            for index in 0..<rowBytes {
-                let diff = Int(baseA[offsetA + index]) - Int(baseB[offsetB + index])
-                total += Double(abs(diff))
-            }
-        }
-        return total / Double(rowBytes * height)
-    }
-
-    // MARK: - Unit (the blend and the playout state machines)
-
-    /// A picture filled with one byte value in every channel.
-    private func filledBuffer(width: Int, height: Int, byte: UInt8) throws -> CVPixelBuffer {
-        var created: CVPixelBuffer?
-        XCTAssertEqual(
-            CVPixelBufferCreate(
-                nil, width, height, kCVPixelFormatType_32BGRA, nil, &created),
-            kCVReturnSuccess)
-        let buffer = try XCTUnwrap(created)
-        XCTAssertEqual(CVPixelBufferLockBaseAddress(buffer, []), kCVReturnSuccess)
-        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
-        let base = try XCTUnwrap(
-            CVPixelBufferGetBaseAddress(buffer)?.assumingMemoryBound(to: UInt8.self))
-        let rowBytes = width * 4
-        for row in 0..<height {
-            let offset = row * CVPixelBufferGetBytesPerRow(buffer)
-            for index in 0..<rowBytes {
-                base[offset + index] = byte
-            }
-        }
-        return buffer
-    }
-
-    /// Every channel byte of the picture's rows is `expected`.
-    private func assertUniform(_ buffer: CVPixelBuffer, _ expected: UInt8) {
-        XCTAssertEqual(CVPixelBufferLockBaseAddress(buffer, .readOnly), kCVReturnSuccess)
-        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
-        guard let base = CVPixelBufferGetBaseAddress(buffer)?.assumingMemoryBound(to: UInt8.self)
-        else {
-            XCTFail("no base address")
-            return
-        }
-        let rowBytes = CVPixelBufferGetWidth(buffer) * 4
-        for row in 0..<CVPixelBufferGetHeight(buffer) {
-            let offset = row * CVPixelBufferGetBytesPerRow(buffer)
-            for index in 0..<rowBytes {
-                XCTAssertEqual(base[offset + index], expected, "at row \(row) byte \(index)")
-            }
-        }
-    }
-
-    /// The blend itself, exactly: constant pictures 100 and 200 interpolate
-    /// per byte to 120/140/160/180/200 at the five fade steps, to the
-    /// endpoints at alpha 0 and 1, and refuse mismatched sizes.
-    func testBlendInterpolatesExactly() throws {
-        let copier = FrameCopier()
-        let from = try filledBuffer(width: 4, height: 2, byte: 100)
-        let to = try filledBuffer(width: 4, height: 2, byte: 200)
-        for (alpha, expected) in [(0.0, 100), (0.2, 120), (0.4, 140), (0.6, 160), (0.8, 180), (1.0, 200)] {
-            let blended = try XCTUnwrap(copier.blend(from, to, alpha: alpha), "alpha \(alpha)")
-            assertUniform(blended, UInt8(expected))
-        }
-        let other = try filledBuffer(width: 8, height: 2, byte: 200)
-        XCTAssertNil(copier.blend(from, other, alpha: 0.5), "different sizes do not blend")
-    }
-
-    /// Non-BGRA buffers refuse to blend: the byte loop indexes by stride at
-    /// 4 bytes per pixel, so a different pixel format returns nil instead of
-    /// mixing bytes at the wrong stride.
-    func testBlendRefusesNonBGRABuffers() throws {
-        let copier = FrameCopier()
-        let from = try filledBuffer(width: 4, height: 2, byte: 100)
-        var other: CVPixelBuffer?
-        let status = CVPixelBufferCreate(nil, 4, 2, kCVPixelFormatType_32ARGB, nil, &other)
-        XCTAssertEqual(status, kCVReturnSuccess)
-        let argb = try XCTUnwrap(other)
-        XCTAssertNil(copier.blend(from, argb, alpha: 0.5), "a non-BGRA destination does not blend")
-        XCTAssertNil(copier.blend(argb, from, alpha: 0.5), "a non-BGRA source does not blend")
-    }
+    // MARK: - Unit (the playout state machines)
 
     /// A frame for the playout state machines: a small picture and 40 ms of audio.
     private func syntheticFrame(audioTime: Double?, endsReply: Bool = false) throws -> AvatarFrame {
@@ -356,38 +222,29 @@ final class MidReplyStallTests: XCTestCase {
             isSpeech: audioTime != nil, endsReply: endsReply, audioTime: audioTime)
     }
 
-    /// The stall watchdog alone: hold inside the bound, one begin-fade at the
-    /// bound, five blended steps one frame apart, then plain idle; a new
-    /// frame resets the episode (and its single stall event).
-    func testStallFadeHoldsFadesThenIdles() {
-        var stall = StallFade()
+    /// The stall watchdog alone: hold inside the bound, one report at the
+    /// bound, then hold for good; a new frame resets the episode.
+    func testStallWatchReportsOnceAndHolds() {
+        var stall = StallWatch()
         let t0 = ContinuousClock.now
         XCTAssertEqual(stall.missing(at: t0 + .seconds(3)), .hold, "no frame yet: holds")
 
         stall.noteFrame(at: t0)
         XCTAssertEqual(stall.missing(at: t0 + .milliseconds(1900)), .hold)
-        XCTAssertEqual(stall.missing(at: t0 + .seconds(2)), .beginFade(alpha: 0.2))
-        XCTAssertEqual(stall.missing(at: t0 + .seconds(2)), .hold, "steps are one frame apart")
-        XCTAssertEqual(stall.missing(at: t0 + .milliseconds(2040)), .fade(alpha: 0.4))
-        XCTAssertEqual(stall.missing(at: t0 + .milliseconds(2080)), .fade(alpha: 0.6))
-        XCTAssertEqual(stall.missing(at: t0 + .milliseconds(2120)), .fade(alpha: 0.8))
-        XCTAssertEqual(stall.missing(at: t0 + .milliseconds(2160)), .fade(alpha: 1.0))
-        XCTAssertEqual(stall.missing(at: t0 + .milliseconds(2200)), .plainIdle)
-        XCTAssertEqual(stall.missing(at: t0 + .milliseconds(2200)), .hold, "idle is one frame apart")
-        XCTAssertEqual(stall.missing(at: t0 + .milliseconds(2240)), .plainIdle)
+        XCTAssertEqual(stall.missing(at: t0 + .seconds(2)), .reportStall)
+        XCTAssertEqual(stall.missing(at: t0 + .milliseconds(2040)), .hold)
+        XCTAssertEqual(stall.missing(at: t0 + .seconds(600)), .hold)
 
         stall.noteFrame(at: t0 + .seconds(3))
         XCTAssertEqual(stall.missing(at: t0 + .milliseconds(4900)), .hold, "a new frame resets")
         XCTAssertEqual(
-            stall.missing(at: t0 + .seconds(5)), .beginFade(alpha: 0.2),
-            "the next stall raises its own begin-fade")
+            stall.missing(at: t0 + .seconds(5)), .reportStall, "the next stall is reported too")
     }
 
     /// The realtime playout: a missing frame may be filled with idle only while
     /// no reply is playing. The first speech frame opens the reply, its last
     /// frame (or an interrupted reply's closing frame) closes it. Mid-reply the
-    /// watchdog holds, then fades; a shown speech frame retains its picture
-    /// for the blend, and the reply's end forgets both.
+    /// watchdog holds and reports a long stall, and the reply's end forgets it.
     func testRealtimePlayoutIdlesOnlyOutsideAReply() throws {
         var playout = Playout()
         XCTAssertTrue(playout.mayIdleOnMissing, "before any reply, idle is the fill")
@@ -395,12 +252,11 @@ final class MidReplyStallTests: XCTestCase {
 
         playout.shown(try syntheticFrame(audioTime: 0))
         XCTAssertFalse(playout.mayIdleOnMissing, "reply open: a missing frame waits")
-        XCTAssertNotNil(playout.lastReplyPixelBuffer, "the blend starts from this picture")
         XCTAssertEqual(
             playout.missingAction(at: .now + .seconds(1)), .hold, "inside the bound: hold")
         XCTAssertEqual(
-            playout.missingAction(at: .now + .seconds(3)), .beginFade(alpha: 0.2),
-            "past the bound: fade")
+            playout.missingAction(at: .now + .seconds(3)), .reportStall,
+            "past the bound: report")
 
         playout.shown(try syntheticFrame(audioTime: 0.04))
         XCTAssertFalse(playout.mayIdleOnMissing, "mid-reply: still waiting")
@@ -410,7 +266,6 @@ final class MidReplyStallTests: XCTestCase {
 
         playout.shown(try syntheticFrame(audioTime: 0.08, endsReply: true))
         XCTAssertTrue(playout.mayIdleOnMissing, "the reply ended: idle may resume")
-        XCTAssertNil(playout.lastReplyPixelBuffer)
         XCTAssertEqual(playout.missingAction(at: .now), .genuineIdle)
 
         playout.shown(try syntheticFrame(audioTime: 0))
@@ -424,7 +279,7 @@ final class MidReplyStallTests: XCTestCase {
     /// picture waiting (pending or held); held pictures drain only behind an
     /// empty pending queue, in pull order, and a held ends-reply frame ends
     /// the reply. The gap action follows the same gates, then the watchdog.
-    /// A reset drops both queues, the watchdog and the fade's start picture.
+    /// A reset drops both queues and the watchdog.
     func testDrivenPlayoutIdlesOnlyWithNothingWaiting() throws {
         var driven = DrivenPlayout()
         let t0 = ContinuousClock.now
@@ -436,7 +291,7 @@ final class MidReplyStallTests: XCTestCase {
         XCTAssertFalse(driven.mayIdle, "a reply is playing: a missing frame waits")
         XCTAssertEqual(
             driven.gapAction(at: t0 + .seconds(3), genuineIdleDue: true), .hold,
-            "no frame delivered yet: nothing to fade from")
+            "no frame delivered yet: nothing to report")
 
         driven.stall.noteFrame(at: t0)
         driven.replyActive = false
@@ -444,7 +299,7 @@ final class MidReplyStallTests: XCTestCase {
         XCTAssertFalse(driven.mayIdle, "a pulled picture waits for its sound")
         XCTAssertEqual(
             driven.gapAction(at: t0 + .seconds(3), genuineIdleDue: true), .hold,
-            "pending pictures come before any fade")
+            "pending pictures come before any stall")
 
         driven.pending.removeAll()
         let heldSpeech = try syntheticFrame(audioTime: 0.04)
@@ -474,21 +329,18 @@ final class MidReplyStallTests: XCTestCase {
         XCTAssertEqual(driven.gapAction(at: t0 + .seconds(1), genuineIdleDue: true), .hold)
         XCTAssertEqual(
             driven.gapAction(at: t0 + .seconds(2), genuineIdleDue: true),
-            .beginFade(alpha: 0.2))
+            .reportStall)
         XCTAssertEqual(
-            driven.gapAction(at: t0 + .milliseconds(2040), genuineIdleDue: true),
-            .fade(alpha: 0.4))
+            driven.gapAction(at: t0 + .milliseconds(2040), genuineIdleDue: true), .hold)
 
         driven.pending.append(try syntheticFrame(audioTime: 0))
         driven.held.append(try syntheticFrame(audioTime: 0.04))
-        driven.lastReplyPixelBuffer = heldSpeech.pixelBuffer
         driven.reset(
             for: PlayoutReading(output: 0, heard: 0, rate: 16_000, generation: 1))
         XCTAssertTrue(driven.pending.isEmpty, "a reset drops the waiting pictures")
         XCTAssertTrue(driven.held.isEmpty, "a reset drops the held pictures")
         XCTAssertEqual(
             driven.stall.missing(at: t0 + .seconds(9)), .hold, "a reset drops the watchdog")
-        XCTAssertNil(driven.lastReplyPixelBuffer, "a reset drops the fade's start picture")
         driven.replyActive = false
         XCTAssertTrue(driven.mayIdle, "after a reset, idle may resume")
     }

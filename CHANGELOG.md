@@ -3,7 +3,7 @@
 All notable changes to the LingoSpeak Swift SDK are recorded here. This
 project follows [Keep a Changelog](https://keepachangelog.com/).
 
-## [Unreleased]
+## [0.6.0] - not released
 
 ### Added
 
@@ -14,6 +14,8 @@ project follows [Keep a Changelog](https://keepachangelog.com/).
 - With the next runtime, a gap in a reply's sound no longer holds the last picture: the
   mouth closes and the avatar keeps moving. `stalled` still comes two seconds after the
   sound ran out.
+- When a playing reply has no new picture, the last one is held until the next one comes
+  or the reply ends. It no longer fades into the resting picture after two seconds.
 
 ## [0.5.4] - 2026-12-24
 

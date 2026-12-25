@@ -1,5 +1,4 @@
 import AVFoundation
-import CoreVideo
 import Foundation
 
 /// A reading of a player's timeline.
@@ -39,60 +38,37 @@ struct PlayoutTime: Sendable, Equatable {
     var rate: Double
 }
 
-/// What a pump with no new frame to show hands out while a reply plays: hold
-/// the last picture, fade it to idle once the stall outlasts the short-stall
-/// wait, then plain idle. `genuineIdle` is the no-reply idle fill.
+/// What a pump with no new frame to show does: hold the last picture, hold it
+/// and report the stall, or (only while no reply plays) hand out idle.
 enum GapAction: Equatable {
     case hold
     case genuineIdle
-    case beginFade(alpha: Double)
-    case fade(alpha: Double)
-    case plainIdle
+    case reportStall
 }
 
 /// The stall watchdog for a playing reply, shared by the paced pumps.
 ///
 /// A reply frame resets it. While no frame arrives the last picture holds;
-/// once the gap reaches ``limit`` the pump fades to idle over ``steps``
-/// steps one frame apart (`beginFade` first, so the pump raises one stall
-/// event per episode), then hands out plain idle frames. A new frame at any
-/// point resets the episode.
-struct StallFade {
-    /// How long a playing reply may deliver no new frame before the fade.
+/// once the gap reaches ``limit`` it answers `reportStall` once, and the
+/// picture goes on holding. A new frame resets the episode.
+struct StallWatch {
+    /// How long a playing reply may deliver no new frame before the stall is reported.
     static let limit: Duration = .seconds(2)
-    /// The spacing of fade steps: one frame interval.
-    static let stepInterval: Duration = .milliseconds(40)
-    /// The fade's steps, at alpha 1/steps...1.
-    static let steps = 5
 
     private var lastFrameAt: ContinuousClock.Instant?
-    private var step = 0
-    private var lastStepAt: ContinuousClock.Instant?
+    private var reported = false
 
     /// A reply frame was handed out: the stall episode is over.
     mutating func noteFrame(at now: ContinuousClock.Instant) {
         lastFrameAt = now
-        step = 0
-        lastStepAt = nil
+        reported = false
     }
 
     /// What to do on a tick with no new frame, at `now`.
     mutating func missing(at now: ContinuousClock.Instant) -> GapAction {
-        guard let lastFrameAt else { return .hold }
-        if step == 0 {
-            guard now - lastFrameAt >= Self.limit else { return .hold }
-            step = 1
-            lastStepAt = now
-            return .beginFade(alpha: Double(step) / Double(Self.steps))
-        }
-        guard let lastStepAt, now - lastStepAt >= Self.stepInterval else { return .hold }
-        self.lastStepAt = now
-        if step < Self.steps {
-            step += 1
-            return .fade(alpha: Double(step) / Double(Self.steps))
-        }
-        step = Self.steps + 1
-        return .plainIdle
+        guard !reported, let lastFrameAt, now - lastFrameAt >= Self.limit else { return .hold }
+        reported = true
+        return .reportStall
     }
 }
 
@@ -123,9 +99,7 @@ struct DrivenPlayout {
     /// When the last idle frame was handed out.
     var lastIdle: ContinuousClock.Instant?
     /// The stall watchdog for the reply being shown.
-    var stall = StallFade()
-    /// The picture of the last reply frame handed out: the stall fade blends from it.
-    var lastReplyPixelBuffer: CVPixelBuffer?
+    var stall = StallWatch()
 
     /// Whether an idle frame may be handed out now: no reply is playing and no
     /// pulled picture is waiting for its sound or held behind one. While a reply
@@ -166,7 +140,6 @@ struct DrivenPlayout {
         held.removeAll()
         scheduledThrough = reading.output
         needsAnchor = true
-        stall = StallFade()
-        lastReplyPixelBuffer = nil
+        stall = StallWatch()
     }
 }
