@@ -51,7 +51,7 @@ authentication is needed for the binary.
 
 The system frameworks and libraries the binary needs are already in `Package.swift`.
 
-### Building the binary locally (developer fallback)
+### Building the binary locally (runtime developers)
 
 Runtime developers can build the binary from a checkout of the runtime instead of downloading
 it. Set `LINGOSPEAK_RUNTIME` to that checkout (there is no default path), then:
