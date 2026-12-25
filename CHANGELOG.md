@@ -5,6 +5,16 @@ project follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added
+
+- `EngineEvent.resumed`: the sound of a stalled reply is back.
+
+### Changed
+
+- With the next runtime, a gap in a reply's sound no longer holds the last picture: the
+  mouth closes and the avatar keeps moving. `stalled` still comes two seconds after the
+  sound ran out.
+
 ## [0.5.4] - 2026-12-24
 
 ### Fixed
