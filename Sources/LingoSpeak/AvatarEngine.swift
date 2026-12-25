@@ -52,9 +52,9 @@ import LingoSpeakCore
 /// hands out nothing, so the last picture holds instead of an idle (rest) picture showing inside
 /// the reply; idle frames are handed out only while no reply plays. The player-driven pump follows
 /// the same rule. If a playing reply nevertheless delivers no new frame for two seconds, the pump
-/// raises ``EngineEvent/stalled`` once and fades the last picture to idle over five frames, so a
-/// producer that stops for good does not freeze the avatar on a speech picture. With
-/// ``Pacing/unpaced`` the pump hands out every frame as soon as it is drawn and does not fade.
+/// raises ``EngineEvent/stalled`` once and goes on holding the picture, until the reply's next
+/// frame arrives or the reply is ended (``flushTail()``, ``interrupt()``). With
+/// ``Pacing/unpaced`` the pump hands out every frame as soon as it is drawn.
 public actor AvatarEngine {
     /// The package the engine draws.
     public nonisolated let package: AvatarPackage
@@ -170,7 +170,8 @@ public actor AvatarEngine {
     /// Adds audio to the reply being fed, or starts a reply with it. Returns at once.
     ///
     /// A reply ends when ``flushTail()`` is called, or when 0.6 s of its audio is silent; audio
-    /// after that starts the next reply.
+    /// after that starts the next reply. End every reply, with ``flushTail()`` or ``interrupt()``:
+    /// one that only stops being fed stays open, and may hold its last picture for good.
     ///
     /// A reply's rate is the rate of its first samples, and its frames carry its audio at that
     /// rate. Audio fed to the same reply later at another rate is converted to it.
@@ -411,8 +412,8 @@ public actor AvatarEngine {
     ) {
         guard var reading = output.reading() else {
             // The player is not playing yet. Held pictures still come first, in
-            // pull order, and a reply that has stopped delivering still fades
-            // to idle below; only the genuine (no-reply) idle is unconditional
+            // pull order, and a reply that has stopped delivering is still
+            // reported below; only the genuine (no-reply) idle is unconditional
             // here, as the player's heard time is not available to gate it.
             drainHeld(now: now)
             fillDrivenGap(handle, now: now, genuineIdleDue: true)
@@ -438,7 +439,6 @@ public actor AvatarEngine {
             publish(first)
             if first.audioTime != nil {
                 driven.stall.noteFrame(at: now)
-                driven.lastReplyPixelBuffer = first.pixelBuffer
             }
         }
         // Pictures pulled while the player could not prepare a timeline were held
@@ -521,14 +521,13 @@ public actor AvatarEngine {
             publish(frame)
             if frame.audioTime != nil {
                 driven.stall.noteFrame(at: now)
-                driven.lastReplyPixelBuffer = frame.pixelBuffer
             }
         }
     }
 
     /// Fills a tick with no new reply frame: genuine idle while no reply
-    /// plays, and while a reply plays the stall watchdog's answer (hold,
-    /// fade step, or plain idle once faded).
+    /// plays; while a reply plays the picture holds, and a long stall is
+    /// reported once.
     private func fillDrivenGap(
         _ handle: OpaquePointer, now: ContinuousClock.Instant, genuineIdleDue: Bool
     ) {
@@ -537,13 +536,8 @@ public actor AvatarEngine {
             break
         case .genuineIdle:
             idleIfDue(handle, now: now)
-        case .beginFade(let alpha):
+        case .reportStall:
             publishEvent(.stalled)
-            publishFadeStep(handle, alpha: alpha, from: driven.lastReplyPixelBuffer)
-        case .fade(let alpha):
-            publishFadeStep(handle, alpha: alpha, from: driven.lastReplyPixelBuffer)
-        case .plainIdle:
-            publishIdle(handle)
         }
     }
 
@@ -562,20 +556,16 @@ public actor AvatarEngine {
             playout.shown(frame, at: now)
             publish(frame)
         case .nothing, .failed:
-            // The reply's next frame is not drawn yet. While a reply plays, the
-            // stall watchdog decides: hold the last picture through a short
-            // stall, fade it to idle once the stall lasts two seconds. Only
-            // while no reply plays does idle fill in at once.
+            // The reply's next frame is not drawn yet. While a reply plays the
+            // last picture holds, and a long stall is reported once. Only while
+            // no reply plays does idle fill in.
             switch playout.missingAction(at: now) {
             case .hold:
                 break
-            case .genuineIdle, .plainIdle:
+            case .genuineIdle:
                 publishIdle(handle)
-            case .beginFade(let alpha):
+            case .reportStall:
                 publishEvent(.stalled)
-                publishFadeStep(handle, alpha: alpha, from: playout.lastReplyPixelBuffer)
-            case .fade(let alpha):
-                publishFadeStep(handle, alpha: alpha, from: playout.lastReplyPixelBuffer)
             }
         }
     }
@@ -620,41 +610,17 @@ public actor AvatarEngine {
     }
 
     private func publishIdle(_ handle: OpaquePointer) {
-        if let frame = drawIdleFrame(handle) {
-            publish(frame)
-        }
-    }
-
-    private func drawIdleFrame(_ handle: OpaquePointer) -> AvatarFrame? {
         var raw = ls_frame()
         let status = ls_engine_idle_frame(handle, &raw)
         guard status == Status.ok else {
             logOnce("idle_frame", LingoSpeakError(status: status, message: Runtime.lastError()))
-            return nil
+            return
         }
         do {
-            return try copier.copy(raw)
+            publish(try copier.copy(raw))
         } catch {
             logOnce("idle_frame", error)
-            return nil
         }
-    }
-
-    /// One step of the stall fade: the next idle picture blended from the
-    /// last reply picture by `alpha`, carrying the idle frame's silence.
-    /// Alpha runs over five steps, so the picture never cuts straight to rest.
-    private func publishFadeStep(
-        _ handle: OpaquePointer, alpha: Double, from pixelBuffer: CVPixelBuffer?
-    ) {
-        guard let idle = drawIdleFrame(handle) else { return }
-        let picture =
-            pixelBuffer.flatMap { copier.blend($0, idle.pixelBuffer, alpha: alpha) }
-            ?? idle.pixelBuffer
-        publish(
-            AvatarFrame(
-                index: idle.index, pixelBuffer: picture, audio: idle.audio,
-                audioRate: idle.audioRate, isSpeech: false, endsReply: false,
-                audioTime: nil))
     }
 
     private func publishEvent(_ event: EngineEvent) {
@@ -740,13 +706,11 @@ struct Playout {
     var played: Double { replyActive ? nextPlayed : 0 }
 
     /// The stall watchdog for the reply being shown.
-    var stall = StallFade()
-    /// The picture of the last reply frame shown: the stall fade blends from it.
-    var lastReplyPixelBuffer: CVPixelBuffer?
+    var stall = StallWatch()
 
     /// Whether a frame that is not drawn yet may be filled with an idle frame
     /// at once: only while no reply is playing. While a reply plays, it waits
-    /// (or fades, once the stall outlasts the watchdog's limit).
+    /// (the last picture holds).
     var mayIdleOnMissing: Bool { !replyActive }
 
     /// What to hand out on a tick with no new frame: genuine idle while no
@@ -763,13 +727,11 @@ struct Playout {
         if frame.endsReply {
             replyActive = false
             nextPlayed = 0
-            stall = StallFade()
-            lastReplyPixelBuffer = nil
+            stall = StallWatch()
         } else if let audioTime = frame.audioTime {
             replyActive = true
             nextPlayed = audioTime + 1.5 / 25
             stall.noteFrame(at: now)
-            lastReplyPixelBuffer = frame.pixelBuffer
         }
     }
 }
