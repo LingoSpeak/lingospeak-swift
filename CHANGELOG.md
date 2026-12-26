@@ -19,8 +19,9 @@ project follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Known
 
-- Lips stay those of the present Maria model (W1c). The newer model (TR2) is not used
-  because it opens the mouth only half as wide in Spanish and French.
+- The Maria packages handed over with this kit carry the TR2 lip model used with the
+  hosted calls. In Spanish and French the mouth opens a little less wide with it;
+  that is hardly seen in a call.
 
 ## [0.6.0] - not released
 
