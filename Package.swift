@@ -13,8 +13,8 @@ let package = Package(
         .library(name: "LingoSpeakUI", targets: ["LingoSpeakUI"]),
     ],
     targets: [
-        // Internal 0.6.0 build (not published): the runtime's C library from a local zip, built from
-        // lingospeak-runtime 53624f4a39. Put the handed-over zip at this path; git ignores it.
+        // Internal 0.6.1 build (not published): the runtime's C library from a local zip, built from
+        // lingospeak-runtime 32c5e487e7. Put the handed-over zip at this path; git ignores it.
         .binaryTarget(
             name: "LingoSpeakCore",
             path: "Frameworks/LingoSpeakCore.xcframework.zip"

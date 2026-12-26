@@ -145,6 +145,16 @@ public actor AvatarEngine {
                 guard let engine else {
                     throw LingoSpeakError.internalFailure("the runtime opened no engine")
                 }
+                if options.pictureStride != 1 {
+                    let status = ls_engine_set_picture_stride(
+                        engine, UInt32(clamping: options.pictureStride))
+                    do {
+                        try Runtime.check(status)
+                    } catch {
+                        ls_engine_close(engine)
+                        throw error
+                    }
+                }
                 return OwnedHandle(pointer: engine)
             }
         }
@@ -183,9 +193,19 @@ public actor AvatarEngine {
         report(ls_engine_flush_tail(handle), "flush_tail")
     }
 
+    /// Changes ``EngineOptions/pictureStride`` during a call, mid-reply too: from the next
+    /// picture on, without a jump. A value that is not 1 or 2 is refused, and the refusal is
+    /// logged.
+    public func setPictureStride(_ stride: Int) {
+        guard let handle else { return }
+        report(
+            ls_engine_set_picture_stride(handle, UInt32(clamping: stride)), "set_picture_stride")
+    }
+
     /// Stops the reply now. Audio and frames not handed out yet are dropped. If the reply had
-    /// started, the next frame is a closing frame (the avatar at rest, with
-    /// ``AvatarFrame/endsReply`` set), and idle frames follow.
+    /// started, the next frames are a few closing pictures of silence (the film as it is, for a
+    /// package whose film runs on), the last with ``AvatarFrame/endsReply`` set, and idle
+    /// frames follow.
     public func interrupt() {
         guard let handle else { return }
         report(ls_engine_interrupt(handle), "interrupt")

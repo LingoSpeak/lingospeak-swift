@@ -93,6 +93,12 @@ public struct EngineOptions: Sendable, Equatable {
     /// every package returns the square picture unless ``FrameMode/upright`` is
     /// requested explicitly. Frames always carry their own width and height.
     public var frameMode: FrameMode
+    /// How many pictures of the film one shown picture stands for: 1 (the default) or 2, for a
+    /// phone that runs hot. At 2 frames still come 25 a second with their audio, but every
+    /// second picture repeats the one before, so half as many are drawn; the film keeps its
+    /// speed and nothing is blended. Change it during a call with
+    /// ``AvatarEngine/setPictureStride(_:)``.
+    public var pictureStride: Int
 
     /// Options with the defaults, changed where an argument is given.
     public init(
@@ -105,7 +111,8 @@ public struct EngineOptions: Sendable, Equatable {
         sdkVersion: String = LingoSpeak.version,
         osVersion: String = EngineOptions.currentOSVersion,
         playoutBufferFrames: Int = 2,
-        frameMode: FrameMode = .square
+        frameMode: FrameMode = .square,
+        pictureStride: Int = 1
     ) {
         self.pacing = pacing
         self.encoderCompute = encoderCompute
@@ -117,6 +124,7 @@ public struct EngineOptions: Sendable, Equatable {
         self.osVersion = osVersion
         self.playoutBufferFrames = playoutBufferFrames
         self.frameMode = frameMode
+        self.pictureStride = pictureStride
     }
 
     /// The version of the running operating system, as `major.minor.patch`.

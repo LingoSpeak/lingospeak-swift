@@ -3,6 +3,25 @@
 All notable changes to the LingoSpeak Swift SDK are recorded here. This
 project follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.6.1] - not released
+
+### Added
+
+- `EngineOptions.pictureStride` and `AvatarEngine.setPictureStride(_:)`: at 2 every second
+  picture repeats the one before while the film keeps its speed, for a phone that runs hot.
+
+### Changed
+
+- A reply's first pictures are drawn from one second of real silence before it.
+- The model alone moves the mouth: no speech gate, no forced closing.
+- Stop goes into the film at once: no drawn close.
+- The film keeps moving while the models load.
+
+### Known
+
+- Lips stay those of the present Maria model (W1c). The newer model (TR2) is not used
+  because it opens the mouth only half as wide in Spanish and French.
+
 ## [0.6.0] - not released
 
 ### Added
