@@ -7,7 +7,7 @@ Photorealistic talking avatars, and spoken conversations with them, running enti
 LingoSpeak draws an avatar, such as Maria, that speaks the audio you give it. An ``AvatarEngine``
 takes audio in and hands out frames at 25 a second; each frame carries the picture and the 40 ms of
 audio it shows, so playing a frame's audio as the frame is shown keeps the lips and the voice
-together. Between replies the avatar idles: it breathes and blinks with its mouth at rest.
+together. Between replies the film plays on as filmed, with its mouth at rest.
 
 A ``VoiceAgent`` turns the avatar into someone to talk to. It listens to the microphone with echo
 cancellation, transcribes the user, writes a reply with a local language model, and speaks it

@@ -5,7 +5,7 @@ import LingoSpeakCore
 /// A live avatar: audio in, frames out at 25 a second, each frame with the 40 ms of audio it shows.
 ///
 /// Open an engine for a package, subscribe to its ``frames()``, and feed it audio. Until audio
-/// arrives, and between replies, the frames are idle: the avatar breathes and blinks with its mouth
+/// arrives, and between replies, the frames are idle: the film plays on as filmed, with its mouth
 /// closed. Audio that is fed starts a reply, and the reply's frames carry that audio, so a player
 /// that plays each frame's ``AvatarFrame/audio`` as the frame is shown keeps lips and sound
 /// together.
