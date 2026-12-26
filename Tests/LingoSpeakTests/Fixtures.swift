@@ -61,19 +61,16 @@ enum Fixtures {
     }
 
     /// An engine for Maria without metering, or a skip when an input of the engine (the package or
-    /// the shared encoder) is missing. `clock` drives the pump's stall
-    /// decisions when given (simulated time in tests); the real clock otherwise.
+    /// the shared encoder) is missing.
     static func openMaria(
         pacing: Pacing,
-        frameMode: FrameMode = .square,
-        clock: (@Sendable () -> ContinuousClock.Instant)? = nil
+        frameMode: FrameMode = .square
     ) async throws -> AvatarEngine {
         let package = try mariaPackage()
         do {
             return try await AvatarEngine.open(
                 package,
-                options: EngineOptions(pacing: pacing, metering: false, frameMode: frameMode),
-                clock: clock ?? { ContinuousClock.now })
+                options: EngineOptions(pacing: pacing, metering: false, frameMode: frameMode))
         } catch LingoSpeakError.notFound(let message) {
             throw XCTSkip("an input of the avatar engine is missing: \(message)")
         }

@@ -51,10 +51,12 @@ import LingoSpeakCore
 /// of skipping it and losing its audio. While a reply plays, a tick whose frame is not drawn yet
 /// hands out nothing, so the last picture holds instead of an idle (rest) picture showing inside
 /// the reply; idle frames are handed out only while no reply plays. The player-driven pump follows
-/// the same rule. If a playing reply nevertheless delivers no new frame for two seconds, the pump
-/// raises ``EngineEvent/stalled`` once and goes on holding the picture, until the reply's next
-/// frame arrives or the reply is ended (``flushTail()``, ``interrupt()``). With
-/// ``Pacing/unpaced`` the pump hands out every frame as soon as it is drawn.
+/// the same rule. With ``Pacing/unpaced`` the pump hands out every frame as soon as it is drawn.
+///
+/// In real time, a reply whose sound runs out before it is ended goes on in silence: after a short
+/// wait the runtime draws the gap as silent reply frames, the mouth closed and the avatar still
+/// moving, and after two seconds it raises ``EngineEvent/stalled``. The reply stays open until it
+/// is ended (``flushTail()``, ``interrupt()``).
 public actor AvatarEngine {
     /// The package the engine draws.
     public nonisolated let package: AvatarPackage
@@ -100,20 +102,11 @@ public actor AvatarEngine {
         queue.asUnownedSerialExecutor()
     }
 
-    /// The pump's clock. The stall watchdog reads it through the pump's `now`,
-    /// so tests can advance simulated time instead of waiting out the bound
-    /// in real time. Production pumps read the real clock.
-    let clock: @Sendable () -> ContinuousClock.Instant
-
-    init(
-        handle: OwnedHandle, package: AvatarPackage, options: EngineOptions,
-        clock: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
-    ) {
+    init(handle: OwnedHandle, package: AvatarPackage, options: EngineOptions) {
         self.queue = DispatchSerialQueue(label: "ai.lingospeak.engine", qos: .userInteractive)
         self.owned = handle
         self.package = package
         self.options = options
-        self.clock = clock
     }
 
     deinit {
@@ -144,15 +137,6 @@ public actor AvatarEngine {
     public static func open(
         _ package: AvatarPackage, options: EngineOptions = EngineOptions()
     ) async throws -> AvatarEngine {
-        try await open(package, options: options, clock: { ContinuousClock.now })
-    }
-
-    /// Opens an engine whose pump reads `clock` for every stall decision.
-    /// Internal, for tests that drive the stall watchdog with simulated time.
-    static func open(
-        _ package: AvatarPackage, options: EngineOptions,
-        clock: @escaping @Sendable () -> ContinuousClock.Instant
-    ) async throws -> AvatarEngine {
         let path = package.url.path(percentEncoded: false)
         let handle = try await Runtime.runBlocking {
             try options.withCOptions { raw in
@@ -164,14 +148,14 @@ public actor AvatarEngine {
                 return OwnedHandle(pointer: engine)
             }
         }
-        return AvatarEngine(handle: handle, package: package, options: options, clock: clock)
+        return AvatarEngine(handle: handle, package: package, options: options)
     }
 
     /// Adds audio to the reply being fed, or starts a reply with it. Returns at once.
     ///
     /// A reply ends when ``flushTail()`` is called, or when 0.6 s of its audio is silent; audio
     /// after that starts the next reply. End every reply, with ``flushTail()`` or ``interrupt()``:
-    /// one that only stops being fed stays open, and may hold its last picture for good.
+    /// one that only stops being fed stays open, and in real time goes on in silence for good.
     ///
     /// A reply's rate is the rate of its first samples, and its frames carry its audio at that
     /// rate. Audio fed to the same reply later at another rate is converted to it.
@@ -374,7 +358,7 @@ public actor AvatarEngine {
             pump = nil
             return nil
         }
-        let now = clock()
+        let now = ContinuousClock.now
         let interval: Duration
         if let output {
             drivenStep(handle, output: output, now: now)
