@@ -13,14 +13,11 @@ let package = Package(
         .library(name: "LingoSpeakUI", targets: ["LingoSpeakUI"]),
     ],
     targets: [
-        // The runtime's C library, a closed-source binary downloaded from the URL below;
-        // SwiftPM verifies its checksum and needs no GitHub authentication for it.
-        // For a local runtime build instead, scripts/bootstrap.sh builds it into Frameworks/,
-        // which git ignores; point this target back at that path locally, uncommitted.
+        // Internal 0.6.0 build (not published): the runtime's C library from a local zip, built from
+        // lingospeak-runtime 53624f4a39. Put the handed-over zip at this path; git ignores it.
         .binaryTarget(
             name: "LingoSpeakCore",
-            url: "https://downloads.lingospeak.ai/releases/v0.5.4/LingoSpeakCore.xcframework.zip",
-            checksum: "be42eecfe6818bef5fd656e9c4650ee444507cd16e0f1c6f1ae3d4f432e876dc"
+            path: "Frameworks/LingoSpeakCore.xcframework.zip"
         ),
         .target(
             name: "LingoSpeak",
