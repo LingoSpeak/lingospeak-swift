@@ -433,6 +433,11 @@ public actor VoiceAgent {
 
     /// Asks for the microphone, or throws when it is denied.
     private static func requestMicrophoneAccess() async throws {
+        // The simulator lock comes before any permission is even looked at, so an
+        // undetermined or granted permission can never open the Mac's microphone
+        // through a simulator build. (`AudioIO` refuses again before its session
+        // and input node; this agent surface itself is macOS-only.)
+        try MicrophoneLock.refuseCaptureOnSimulator()
         #if os(macOS)
             switch AVCaptureDevice.authorizationStatus(for: .audio) {
             case .authorized:

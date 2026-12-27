@@ -295,6 +295,20 @@ final class DemoModel {
     @discardableResult
     func startAgent(input: VoiceAgent.Input) async -> Bool {
         guard let engine, agent == nil else { return false }
+#if targetEnvironment(simulator)
+        // Never open a simulator's microphone (it is the Mac's), whatever the
+        // permission state. The WAV-file input opens no device and stays allowed.
+        // The kit refuses again in AudioIO/VoiceAgent; this demo is macOS-only
+        // today, so the lock also holds if the demo is ever built for a simulator.
+        if input == .microphone {
+            let message =
+                "Microphone capture is refused on a simulator: its microphone is the Mac's. "
+                + "Use a WAV file instead (`--input-wav <file>`)."
+            phase = .failed(message)
+            statusText = message
+            return false
+        }
+#endif
         let config = VoiceAgent.Config(
             stack: settings.stack == .light ? .light : .default,
             persona: settings.personaOrNil ?? VoiceAgent.Config.defaultPersona,

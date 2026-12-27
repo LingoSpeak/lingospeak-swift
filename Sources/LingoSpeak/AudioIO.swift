@@ -37,7 +37,14 @@ final class AudioIO: PlayoutOutput, @unchecked Sendable {
     ///
     /// - Parameter microphone: Whether to capture the microphone. Only then is the engine's input
     ///   node touched, which is what asks for the microphone permission.
-    init(microphone: Bool) throws {
+    /// - Parameter isSimulator: Whether this build targets a simulator. Defaults to the
+    ///   compile-time ``MicrophoneLock/isSimulator``; tests pass it explicitly. On a simulator
+    ///   `microphone: true` is refused before the audio session is set or the input node is
+    ///   touched, whatever the permission state, because a simulator's microphone is the Mac's.
+    init(microphone: Bool, isSimulator: Bool = MicrophoneLock.isSimulator) throws {
+        if microphone {
+            try MicrophoneLock.refuseCaptureOnSimulator(isSimulator: isSimulator)
+        }
         usesMicrophone = microphone
         #if os(iOS)
             let session = AVAudioSession.sharedInstance()
@@ -93,7 +100,7 @@ final class AudioIO: PlayoutOutput, @unchecked Sendable {
     func startMicrophone(_ deliver: @escaping @Sendable ([Float], Double) -> Void) {
         lock.lock()
         defer { lock.unlock() }
-        guard usesMicrophone, !tapInstalled else { return }
+        guard usesMicrophone, !tapInstalled, !MicrophoneLock.isSimulator else { return }
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in

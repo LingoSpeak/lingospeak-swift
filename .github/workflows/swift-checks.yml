@@ -45,6 +45,9 @@ jobs:
           xcodebuild -version
           swift --version
 
+      - name: Simulator microphone lock (source check, no simulator booted)
+        run: scripts/check-microphone-lock.sh
+
       - name: Resolve package (downloads LingoSpeakCore, checksum-verified by SwiftPM)
         run: swift package resolve
 
