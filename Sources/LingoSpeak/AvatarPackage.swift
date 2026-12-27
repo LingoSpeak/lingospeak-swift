@@ -26,7 +26,7 @@ public struct AvatarPackage: Sendable, Equatable {
     public let height: Int
     /// Frames per second: 25.
     public let fps: Int
-    /// The number of frames of the avatar's own video, which its idle motion loops through.
+    /// The number of frames of the avatar's own film; the film wraps at its end.
     public let frameCount: Int
 
     /// Reads and checks the package at `url`.

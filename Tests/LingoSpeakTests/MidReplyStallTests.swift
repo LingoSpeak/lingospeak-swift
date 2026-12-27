@@ -5,35 +5,15 @@ import XCTest
 @testable import LingoSpeak
 
 /// Regression tests for the counted-run-4 glitch class in the frame pump: when
-/// the next reply frame stalls mid-reply, the pump must not present idle (rest)
-/// frames inside the reply and then cut back to speech. Mid-reply, a missing
-/// frame waits and the last picture holds, however long; after two seconds the
-/// pump raises one stall event and goes on holding.
+/// a reply's sound stops arriving mid-reply, no idle (rest) frame may show
+/// inside the reply. The runtime draws the gap as silent reply frames, keeps the
+/// reply open and reports one stall after two seconds; the pump's own watchdog
+/// (unit tests below) holds the picture if no frame is drawn at all.
 ///
-/// The integration tests drive the pump with a fake clock: stall decisions
-/// read simulated time, so the bound is pinned exactly, whatever the machine's
-/// load. Real time only bounds how long a test waits.
+/// The integration tests run in real time: the runtime times the gap itself.
 final class MidReplyStallTests: XCTestCase {
 
     // MARK: - Integration (a real engine, a reply that is never flushed)
-
-    /// A manually advanced clock for the pump's stall decisions.
-    private final class FakeClock: @unchecked Sendable {
-        private let lock = NSLock()
-        private var current: ContinuousClock.Instant = .now
-
-        func now() -> ContinuousClock.Instant {
-            lock.lock()
-            defer { lock.unlock() }
-            return current
-        }
-
-        func advance(_ duration: Duration) {
-            lock.lock()
-            current += duration
-            lock.unlock()
-        }
-    }
 
     /// Frames of one stream, stamped as they arrive (real arrival times, for
     /// diagnostics only; no assertion reads them).
@@ -72,12 +52,10 @@ final class MidReplyStallTests: XCTestCase {
         }
     }
 
-    /// An engine with one second of audio fed and never flushed, its pump on
-    /// `clock`: the reply stays open, its drawn frames are shown, then the
-    /// pump waits on simulated time.
-    private func feedOpenReply() async throws -> (AvatarEngine, FrameLog, EventLog, FakeClock) {
-        let clock = FakeClock()
-        let engine = try await Fixtures.openMaria(pacing: .realtime, clock: { clock.now() })
+    /// An engine with one second of audio fed and never flushed: the reply
+    /// stays open and its sound runs out.
+    private func feedOpenReply() async throws -> (AvatarEngine, FrameLog, EventLog) {
+        let engine = try await Fixtures.openMaria(pacing: .realtime)
         let frames = await engine.frames()
         let events = await engine.events()
         let frameLog = FrameLog()
@@ -94,29 +72,14 @@ final class MidReplyStallTests: XCTestCase {
         }
         let samples = try Fixtures.speechSamples(rate: 16_000)
         await engine.feed(Array(samples.prefix(16_000)), sampleRate: 16_000)
-        return (engine, frameLog, eventLog, clock)
+        return (engine, frameLog, eventLog)
     }
 
-    /// Polls until the engine has handed out every speech frame it will draw
-    /// for the fed audio: at least three shown, and none new for a real
-    /// second. Only then is the stall real — advancing the fake clock while
-    /// drawn frames are still arriving would stamp them at the advanced
-    /// time and restart the watchdog from there.
-    private func waitForSpeechComplete(_ log: FrameLog) async throws {
-        let deadline = ContinuousClock.now + .seconds(20)
-        var shown = 0
-        var stableSince = ContinuousClock.now
-        while ContinuousClock.now < deadline {
-            let count = log.snapshot.filter({ $0.frame.audioTime != nil }).count
-            if count != shown {
-                shown = count
-                stableSince = .now
-            } else if count >= 3, ContinuousClock.now - stableSince >= .seconds(1) {
-                return
-            }
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        XCTFail("speech delivery never settled; shown: \(shown)")
+    /// Reply frames past the one second of fed sound.
+    private func gapFrames(
+        _ seen: [(frame: AvatarFrame, at: ContinuousClock.Instant)]
+    ) -> [AvatarFrame] {
+        seen.map(\.frame).filter { ($0.audioTime ?? 0) >= 1 }
     }
 
     /// The part of `seen` from the first speech frame on.
@@ -147,24 +110,11 @@ final class MidReplyStallTests: XCTestCase {
         return log.snapshot.filter { $0.event == .stalled }.count
     }
 
-    /// Lets the pump tick in real time at the current simulated instant.
-    private func settle() async throws {
-        try await Task.sleep(for: .milliseconds(600))
-    }
-
-    /// A short stall holds: at 1.5 s and at 1.9 s of simulated stall, no idle
-    /// frame and no stall event.
-    func testShortStallHoldsWithoutIdle() async throws {
-        let (engine, log, events, clock) = try await feedOpenReply()
-        try await waitForSpeechComplete(log)
-
-        clock.advance(.milliseconds(1500))
-        try await settle()
-        XCTAssertEqual(idleAfterSpeech(log.snapshot).count, 0, "idle at a 1.5 s stall")
-        XCTAssertEqual(events.snapshot.filter { $0.event == .stalled }.count, 0)
-
-        clock.advance(.milliseconds(400))
-        try await settle()
+    /// A short stall is drawn as silence: the reply goes on with silent frames,
+    /// with no idle frame, no end and no stall event.
+    func testShortStallDrawsSilenceWithoutIdle() async throws {
+        let (engine, log, events) = try await feedOpenReply()
+        try await waitUntil(20, "0.6 s of gap frames") { gapFrames(log.snapshot).count >= 15 }
         let seen = log.snapshot
         let seenEvents = events.snapshot
         await engine.shutdown()
@@ -173,7 +123,10 @@ final class MidReplyStallTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(
             inside.filter { $0.frame.audioTime != nil }.count, 3,
             "only \(inside.count) frames were shown inside the reply")
-        XCTAssertEqual(idleAfterSpeech(seen).count, 0, "idle inside a 1.9 s stall")
+        XCTAssertEqual(idleAfterSpeech(seen).count, 0, "idle inside a short stall")
+        XCTAssertTrue(
+            gapFrames(seen).allSatisfy { Fixtures.samples(of: $0.audio).allSatisfy { $0 == 0 } },
+            "a gap frame carries sound")
         XCTAssertFalse(
             inside.contains { $0.frame.endsReply },
             "the reply ended without a flush")
@@ -182,24 +135,25 @@ final class MidReplyStallTests: XCTestCase {
             "a stall event fired inside the bound")
     }
 
-    /// A producer that stops for good mid-reply: at two simulated seconds one
-    /// stall event, and no further frame of any kind, then or later.
-    func testPermanentStopHoldsTheLastPicture() async throws {
-        let (engine, log, events, clock) = try await feedOpenReply()
-        try await waitForSpeechComplete(log)
-        let shown = log.snapshot.count
-
-        clock.advance(.seconds(2))
+    /// A producer that stops for good mid-reply: one stall event, and the reply
+    /// stays open with silent frames going on after it.
+    func testPermanentStopKeepsTheReplyOpenInSilence() async throws {
+        let (engine, log, events) = try await feedOpenReply()
         let stallEvents = try await waitForStalledCount(events, 1)
-        XCTAssertEqual(stallEvents, 1, "the stall event did not fire at the bound")
+        XCTAssertEqual(stallEvents, 1, "the stall event did not fire")
 
-        clock.advance(.seconds(10))
-        try await settle()
+        let atStall = gapFrames(log.snapshot).count
+        try await waitUntil(15, "frames after the stall") {
+            gapFrames(log.snapshot).count >= atStall + 25
+        }
         let seen = log.snapshot
         let seenEvents = events.snapshot
         await engine.shutdown()
 
-        XCTAssertEqual(seen.count, shown, "a frame replaced the held picture")
+        XCTAssertTrue(
+            gapFrames(seen).allSatisfy { Fixtures.samples(of: $0.audio).allSatisfy { $0 == 0 } },
+            "a gap frame carries sound")
+        XCTAssertFalse(seen.contains { $0.frame.endsReply }, "the reply ended without a flush")
         XCTAssertEqual(idleAfterSpeech(seen).count, 0, "idle inside an open reply")
         XCTAssertEqual(seenEvents.filter { $0.event == .stalled }.count, 1)
     }

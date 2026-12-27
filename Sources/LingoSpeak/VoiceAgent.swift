@@ -256,7 +256,7 @@ public actor VoiceAgent {
         if let audio {
             await avatar.detachOutput(audio)
             // Closing the agent does not end a reply it was speaking, and a reply left open
-            // holds its picture.
+            // goes on in silence.
             await avatar.interrupt()
         }
     }
@@ -353,7 +353,7 @@ public actor VoiceAgent {
                     Log.agent.error(
                         "\(stage, privacy: .public) failed: \(message, privacy: .public)")
                     // Every failure but the voice detector's drops the reply without ending it,
-                    // and a reply left open holds its picture.
+                    // and a reply left open goes on in silence.
                     if stage != "vad" {
                         Task { [avatar] in await avatar.flushTail() }
                     }
@@ -433,6 +433,11 @@ public actor VoiceAgent {
 
     /// Asks for the microphone, or throws when it is denied.
     private static func requestMicrophoneAccess() async throws {
+        // The simulator lock comes before any permission is even looked at, so an
+        // undetermined or granted permission can never open the Mac's microphone
+        // through a simulator build. (`AudioIO` refuses again before its session
+        // and input node; this agent surface itself is macOS-only.)
+        try MicrophoneLock.refuseCaptureOnSimulator()
         #if os(macOS)
             switch AVCaptureDevice.authorizationStatus(for: .audio) {
             case .authorized:

@@ -215,7 +215,11 @@ xcodebuild -project LingoSpeakDemo.xcodeproj -scheme LingoSpeakDemo \
 swift test
 ```
 
-No test uses the microphone. Tests whose inputs are not installed on the machine are skipped:
+No test uses the microphone. A simulator build refuses microphone capture at compile time
+(`MicrophoneLock`, in `AudioIO` and `VoiceAgent`, and again in the demo), before any audio
+session, permission request or input is opened; `scripts/check-microphone-lock.sh` proves that
+order from the sources and `MicrophoneLockTests` proves the refusal, both without booting a
+simulator. Tests whose inputs are not installed on the machine are skipped:
 Maria's package (`~/Library/Application Support/LingoSpeak/packages/maria.lsavatar` and the
 shared encoder beside it), the recorded sentence the voice agent test answers, and the default voice
 models. The engine tests fall back to a generated tone when the recording is missing. The tests that
@@ -262,6 +266,7 @@ This repository has a GitHub Actions workflow (`.github/workflows/swift-checks.y
 check locally as well before pushing or merging:
 
 ```sh
+scripts/check-microphone-lock.sh
 swift package resolve
 swift build
 swift test

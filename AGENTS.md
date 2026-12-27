@@ -18,3 +18,5 @@ docbuild` commands, the two generic iOS `xcodebuild build` commands,
 and the demo build under `Examples/LingoSpeakDemo`. The full list
 needs Xcode 27 and, for the demo build, XcodeGen. See README.md
 "Checks (run locally)".
+
+Tests and scripts never open a real microphone: browsers start with a fake audio device, simulators refuse input at compile time.
