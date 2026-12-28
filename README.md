@@ -44,7 +44,7 @@ is macOS only; on iOS, use the engine surface. iOS support is not yet proven on 
 
 The engine is a closed-source binary. It is a remote binary target in `Package.swift` (a URL
 with a checksum), so no runtime checkout is needed to get it: SwiftPM downloads
-`LingoSpeakCore.xcframework.zip` (about 143 MB zipped; about 505 MB unpacked: the whole runtime,
+`LingoSpeakCore.xcframework.zip` (about 145 MB zipped; about 485 MB unpacked: the whole runtime,
 with its on-device inference code, as static libraries per platform) from the URL in
 `Package.swift`, unauthenticated, and verifies its checksum against `Package.swift`. No GitHub
 authentication is needed for the binary.
@@ -57,7 +57,7 @@ Runtime developers can build the binary from a checkout of the runtime instead o
 it. Set `LINGOSPEAK_RUNTIME` to that checkout (there is no default path), then:
 
 ```sh
-LINGOSPEAK_RUNTIME=/path/to/lingospeak-runtime scripts/bootstrap.sh
+LINGOSPEAK_RUNTIME=/path/to/runtime-checkout scripts/bootstrap.sh
 ```
 
 `scripts/bootstrap.sh` runs the runtime's `scripts/build-xcframework.sh`, from any directory, and
@@ -71,14 +71,14 @@ Then depend on it from your app:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/LingoSpeak/lingospeak-swift-sdk.git", from: "0.5.4"),
+    .package(url: "https://github.com/LingoSpeak/lingospeak-swift.git", from: "0.6.1"),
 ],
 targets: [
     .executableTarget(
         name: "MyApp",
         dependencies: [
-            .product(name: "LingoSpeak", package: "lingospeak-swift-sdk"),
-            .product(name: "LingoSpeakUI", package: "lingospeak-swift-sdk"),
+            .product(name: "LingoSpeak", package: "lingospeak-swift"),
+            .product(name: "LingoSpeakUI", package: "lingospeak-swift"),
         ]
     ),
 ]
@@ -316,7 +316,7 @@ this list.
 
 ## Status
 
-Version 0.5.4, macOS and iOS. The engine is a closed-source binary, fetched by SwiftPM as a
+Version 0.6.1, macOS and iOS. The engine is a closed-source binary, fetched by SwiftPM as a
 remote binary target with a checksum, so consumers need no runtime checkout and no GitHub
 authentication for the binary; see Install. macOS has the full voice agent. iOS is avatar-only
 (device and simulator slices, no voice agent surface), and iOS support is not yet proven on a

@@ -2,9 +2,8 @@
 
 How a Swift SDK release is cut, and what still blocks the current work. The
 executable flow is `scripts/release.sh` in this repo and
-`scripts/build-xcframework.sh` in `lingospeak-runtime`.
-Programme policy lives in `lingospeak-ai/docs/RELEASES.md`. Nothing in this
-document publishes anything by itself.
+`scripts/build-xcframework.sh` in the runtime repository.
+Nothing in this document publishes anything by itself.
 
 ## Versioning
 
@@ -12,7 +11,7 @@ document publishes anything by itself.
   `scripts/release.sh --publish-only` through `gh release create`.
   `LingoSpeak.version` in `Sources/LingoSpeak/LingoSpeak.swift` is the
   working version on `main` and carries a `PATCH` bump on every commit.
-- Pre-1.0 rules (lingospeak-ai `docs/RELEASES.md` section 2): a `MINOR` cut
+- Pre-1.0 rules: a `MINOR` cut
   ships new public API, a `PATCH` cut ships fixes only. Tags are never
   moved, deleted or reused.
 - The runtime carries the same version string in its own repo. The swift
@@ -61,24 +60,17 @@ before it ships.
 
 ## Artifacts and checksums
 
-Every release zip is published twice with identical bytes, because
-SwiftPM cannot fetch a private GitHub release asset unauthenticated:
+Every release zip is published twice with identical bytes:
 
-- the public R2 mirror (bucket `lingospeak-downloads`), at
+- the public downloads mirror, at
   `<MIRROR_BASE_URL>/releases/vX.Y.Z/LingoSpeakCore.xcframework.zip`,
-  which is the URL `Package.swift` carries, and
+  which is the URL `Package.swift` carries, so SwiftPM fetches it
+  unauthenticated, and
 - release `vX.Y.Z` of this repository, as the same-named asset.
 
-Mirror credentials reach the operator shell through Fort
-(`lingospeak-web/prod`), by name only, never committed and never
-printed: `LSW_DOWNLOADS_R2_ACCESS_KEY_ID`,
-`LSW_DOWNLOADS_R2_SECRET_ACCESS_KEY` and `LSW_DOWNLOADS_R2_ENDPOINT`.
-The script maps the credentials to `AWS_ACCESS_KEY_ID` and
-`AWS_SECRET_ACCESS_KEY` for the `aws` call only. It also accepts
-`LSW_DOWNLOADS_R2_ACCOUNT_ID` in place of `LSW_DOWNLOADS_R2_ENDPOINT`
-and builds the endpoint from it. The publish step runs under:
-
-`fort run --repo lingospeak-web --env prod --keys LSW_DOWNLOADS_R2_ACCESS_KEY_ID,LSW_DOWNLOADS_R2_SECRET_ACCESS_KEY,LSW_DOWNLOADS_R2_ENDPOINT --mode env -- scripts/release.sh --publish-only out/LingoSpeakCore.xcframework.zip <version>`
+The mirror credentials are bucket-scoped, are kept by the maintainers
+outside this repository, and reach the script through its environment
+only; their names and values are not recorded here.
 
 The sha256 of the zip is the `Package.swift` checksum. `scripts/release.sh`
 prints it at build time and again at publish time. Before announcing a
@@ -108,8 +100,7 @@ release-facing.
 
 - iOS acceptance needs a physical device. Simulator results
   are link proof only. The 10-minute soak, frame rate, memory and
-  thermal gates on a physical iPhone and iPad (lingospeak-ai
-  `docs/NATIVE_PLAN.md` sections 4 and 6) are still open.
+  thermal gates on a physical iPhone and iPad are still open.
 - Runtime version alignment at the cut is manual. The release PR must
   confirm the runtime tag at the build commit and the versions recorded
   in the notes, because `ls_version()` follows the runtime workspace

@@ -14,7 +14,7 @@ Add the package to your app's `Package.swift`, or in Xcode as a package dependen
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/LingoSpeak/lingospeak-swift-sdk.git", from: "0.5.4"),
+    .package(url: "https://github.com/LingoSpeak/lingospeak-swift.git", from: "0.6.1"),
 ],
 targets: [
     .executableTarget(
@@ -40,7 +40,7 @@ it. `scripts/bootstrap.sh` builds `Frameworks/LingoSpeakCore.xcframework` from t
 by the required `LINGOSPEAK_RUNTIME` environment variable (there is no default path):
 
 ```sh
-LINGOSPEAK_RUNTIME=/path/to/lingospeak-runtime scripts/bootstrap.sh
+LINGOSPEAK_RUNTIME=/path/to/runtime-checkout scripts/bootstrap.sh
 ```
 
 That only takes effect if you point the `LingoSpeakCore` binary target back at

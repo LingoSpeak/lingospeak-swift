@@ -2,8 +2,8 @@
 # Cuts a Swift SDK release: builds LingoSpeakCore.xcframework from the runtime, zips it,
 # prints the Package.swift binaryTarget snippet, and (unless --dry-run) dual-publishes:
 # the zip goes to the public mirror (when MIRROR_BASE_URL is set) and to the GitHub
-# release with gh. Package.swift points at the mirror, because SwiftPM cannot fetch
-# the private GitHub release asset unauthenticated.
+# release with gh. Package.swift points at the mirror, so SwiftPM fetches the
+# binary unauthenticated.
 #
 # Usage:
 #   scripts/release.sh [--dry-run] <version> [out-dir]
@@ -146,9 +146,9 @@ write_notes() {
     if [ -n "${MIRROR_BASE_URL:-}" ]; then
       echo "- Mirror: \`$(mirror_url)\` (same bytes, sha256 \`$2\`); Package.swift"
       echo "  fetches from the mirror, so SwiftPM needs no GitHub auth for the binary."
-      echo "  This repository stays private; git credentials are only needed to clone it."
+      echo "  SwiftPM needs no GitHub authentication for the binary."
     else
-      echo "- This repository is private: SwiftPM's own fetch of the GitHub asset gets"
+      echo "- Without a mirror, SwiftPM's own fetch of the GitHub asset gets"
       echo "  a 404 even with git credentials or a ~/.netrc token (tested). Download"
       echo "  the asset with gh and verify it against the Package.swift checksum;"
       echo "  see the README Install section."
