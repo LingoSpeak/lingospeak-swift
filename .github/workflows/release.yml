@@ -1,0 +1,76 @@
+# Release-tag verification for lingospeak-swift.
+#
+# Publishing a SwiftPM package needs no stored keys and no registry
+# account: the git tag is the distribution, and the engine binary is
+# fetched from its public URL and checksum-verified against the
+# Package.swift at that tag. Cutting a release stays with
+# scripts/release.sh (see RELEASES.md), which builds the binary from
+# the runtime, pins its checksum on main, uploads the zip to the
+# public mirror, and creates the GitHub release. This workflow runs
+# on the resulting tag and proves what a consumer gets: the tag
+# matches the SDK version in the sources, the package builds and
+# tests on macOS and iOS, the consumer verification passes, and the
+# published binary zip hashes to the checksum pinned at the tag.
+# It publishes nothing.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-tag:
+    name: Release tag builds, tests and matches the pinned binary
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Tag matches the SDK version in the sources
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          SRC_VERSION=$(sed -n 's/.*static let version = "\(.*\)".*/\1/p' \
+            Sources/LingoSpeak/LingoSpeak.swift | head -n 1)
+          echo "tag=$TAG_VERSION source=$SRC_VERSION"
+          test -n "$SRC_VERSION" && test "$TAG_VERSION" = "$SRC_VERSION"
+
+      - name: A GitHub release exists for this tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null
+
+      - name: Resolve, build and test (macOS)
+        run: |
+          swift package resolve
+          swift build
+          swift test
+
+      - name: iOS device and simulator builds
+        run: |
+          xcodebuild build -scheme LingoSpeak-Package -destination 'generic/platform=iOS'
+          xcodebuild build -scheme LingoSpeak-Package -destination 'generic/platform=iOS Simulator'
+
+      - name: Consumer verification against the pinned binary
+        run: scripts/verify-consumer.sh --report verify-consumer-report.json
+
+      - name: Published binary zip hashes to the Package.swift checksum
+        run: |
+          URL=$(sed -n 's/.*url: "\(https:[^"]*LingoSpeakCore\.xcframework\.zip\)".*/\1/p' Package.swift | head -n 1)
+          EXPECTED=$(sed -n 's/.*checksum: "\([0-9a-f]*\)".*/\1/p' Package.swift | head -n 1)
+          test -n "$URL" && test -n "$EXPECTED"
+          ZIP="$RUNNER_TEMP/LingoSpeakCore.xcframework.zip"
+          curl -fsSL -o "$ZIP" "$URL"
+          ACTUAL=$(shasum -a 256 "$ZIP" | cut -d' ' -f1)
+          echo "url=$URL"
+          echo "expected=$EXPECTED"
+          echo "actual=$ACTUAL"
+          test "$ACTUAL" = "$EXPECTED"

@@ -11,12 +11,16 @@ Delete backups, archives, old footage, artifacts, test output, superseded docume
 
 ## Checks (run locally)
 
-This repository uses no GitHub Actions. Before pushing or merging, run
-every command in README.md "Checks (run locally)": the `swift package
-resolve`, `swift build` and `swift test` commands, the two `xcodebuild
-docbuild` commands, the two generic iOS `xcodebuild build` commands,
-and the demo build under `Examples/LingoSpeakDemo`. The full list
-needs Xcode 27 and, for the demo build, XcodeGen. See README.md
-"Checks (run locally)".
+GitHub Actions run the same checks on every pull request and push to
+`main` (`.github/workflows/swift-checks.yml`), a daily canary installs
+the latest published release by tag (`.github/workflows/daily.yml`),
+and a release tag is verified end to end
+(`.github/workflows/release.yml`). Before pushing or merging, run
+every command in README.md "Checks (run locally)" as well: the
+`swift package resolve`, `swift build` and `swift test` commands, the
+two `xcodebuild docbuild` commands, the two generic iOS `xcodebuild
+build` commands, and the demo build under `Examples/LingoSpeakDemo`.
+The full list needs Xcode 27 and, for the demo build, XcodeGen. See
+README.md "Checks (run locally)".
 
 Tests and scripts never open a real microphone: browsers start with a fake audio device, simulators refuse input at compile time.

@@ -1,0 +1,84 @@
+# Daily canary for lingospeak-swift.
+#
+# Once a day (and by hand), install the PUBLISHED package the way a
+# stranger does: a scratch consumer package depending on the latest
+# release by git tag, resolved from the public repository, with the
+# checksum-pinned engine binary fetched from its public URL. Nothing
+# here publishes, and no job needs a secret: SwiftPM distribution is
+# the git tag itself, so there is no registry account to keep keys for.
+
+name: Daily
+
+on:
+  schedule:
+    - cron: "41 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  published-version:
+    name: Daily published version installs by tag
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Latest release tag
+        run: |
+          TAG=$(git ls-remote --tags origin 'v[0-9]*.[0-9]*.[0-9]*' \
+            | awk '{print $2}' | sed 's#refs/tags/##; s/\^{}//' \
+            | sort -V | tail -n 1)
+          test -n "$TAG" || { echo "no release tag found"; exit 1; }
+          echo "Latest release tag: $TAG"
+          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+          echo "RELEASE_VERSION=${TAG#v}" >> "$GITHUB_ENV"
+
+      - name: Scratch consumer depends on the published version
+        run: |
+          WORK="$RUNNER_TEMP/published-consumer"
+          mkdir -p "$WORK/Sources/Consumer"
+          cat > "$WORK/Package.swift" <<EOF
+          // swift-tools-version: 6.0
+          import PackageDescription
+
+          let package = Package(
+              name: "PublishedConsumer",
+              platforms: [.macOS(.v14)],
+              dependencies: [
+                  .package(url: "https://github.com/LingoSpeak/lingospeak-swift.git", from: "$RELEASE_VERSION"),
+              ],
+              targets: [
+                  .executableTarget(
+                      name: "Consumer",
+                      dependencies: [
+                          .product(name: "LingoSpeak", package: "lingospeak-swift"),
+                          .product(name: "LingoSpeakUI", package: "lingospeak-swift"),
+                      ]
+                  ),
+              ]
+          )
+          EOF
+          cat > "$WORK/Sources/Consumer/main.swift" <<'EOF'
+          import LingoSpeak
+          import LingoSpeakUI
+
+          print("published-consumer sdk_version=\(LingoSpeak.version) runtime_version=\(LingoSpeak.runtimeVersion)")
+          EOF
+          echo "WORK=$WORK" >> "$GITHUB_ENV"
+
+      - name: Build and run the published consumer
+        working-directory: ${{ env.WORK }}
+        run: |
+          swift package resolve
+          swift build
+          OUT=$(swift run Consumer)
+          echo "$OUT"
+          grep -q "sdk_version=$RELEASE_VERSION" <<<"$OUT" \
+            || { echo "consumer reported a version other than $RELEASE_VERSION"; exit 1; }
+          grep -q 'runtime_version=' <<<"$OUT"
