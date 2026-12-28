@@ -17,9 +17,10 @@
 #
 # Package.swift declares swift-tools-version 6.0, so the runner must
 # provide a Swift 6 toolchain; the runners' default Xcode toolchains do.
-# The macOS job uses the standard macos-latest label, which this public
-# repository can always get; the pinned macos-15 arm64 pool repeatedly
-# failed to give it a machine.
+# The macOS job uses the standard macos-15-intel label: the macOS arm64
+# pools (macos-15 and macos-latest alike) repeatedly failed to give it
+# a machine, while the Intel pool is a separate standard pool this
+# public repository can get, with a Swift 6 toolchain by default.
 
 name: Swift checks
 
@@ -38,7 +39,7 @@ concurrency:
 jobs:
   macos:
     name: macOS resolve, build and test
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
