@@ -3,7 +3,9 @@
 All notable changes to the LingoSpeak Swift SDK are recorded here. This
 project follows [Keep a Changelog](https://keepachangelog.com/).
 
-## [0.6.1] - not released
+## [0.6.1] - 2026-12-28
+
+0.6.0 was never released separately; its changes ship in 0.6.1.
 
 ### Added
 
@@ -22,8 +24,6 @@ project follows [Keep a Changelog](https://keepachangelog.com/).
 - The Maria packages handed over with this kit carry the TR2 lip model used with the
   hosted calls. In Spanish and French the mouth opens a little less wide with it;
   that is hardly seen in a call.
-
-## [0.6.0] - not released
 
 ### Added
 

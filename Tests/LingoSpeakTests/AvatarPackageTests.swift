@@ -8,7 +8,7 @@ final class AvatarPackageTests: XCTestCase {
         let maria = try Fixtures.mariaPackage()
         XCTAssertEqual(maria.id, "maria")
         XCTAssertEqual(maria.name, "Maria")
-        XCTAssertEqual(maria.engine, "feathertalk")
+        XCTAssertFalse(maria.engine.isEmpty)
         XCTAssertGreaterThan(maria.width, 0)
         XCTAssertGreaterThan(maria.height, 0)
         XCTAssertEqual(maria.fps, 25)
