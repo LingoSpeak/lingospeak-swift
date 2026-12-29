@@ -19,13 +19,14 @@ Nothing in this document publishes anything by itself.
   was built from the runtime commit tagged with that same version. Never
   tag swift ahead of runtime.
 - Between cuts the two numbers move independently. The runtime workspace
-  version in its `Cargo.toml` is its source, and the binary reports it
+  version in its own manifest is its source, and the binary reports it
   through `ls_version()`, so a shipped binary's runtime version need not
   equal the SDK tag. The release notes record both SHAs and both versions.
 
 ## Build
 
-1. From a clean runtime checkout at the build commit:
+1. From a clean runtime checkout at the build commit, with
+   `LINGOSPEAK_RUNTIME` set to that checkout:
    `scripts/release.sh --dry-run <version> out` in this repo. It runs the
    runtime `scripts/build-xcframework.sh`, which builds the macOS slices
    (`aarch64-apple-darwin`, `x86_64-apple-darwin`) and the iOS slices

@@ -25,8 +25,8 @@
 # it only when Package.swift already carries this zip's checksum (a re-run of a cut release).
 #
 # Environment:
-#   LINGOSPEAK_RUNTIME       runtime checkout to build from. Default: the sibling
-#                            ../lingospeak-runtime, else ~/Development/lingospeak-runtime.
+#   LINGOSPEAK_RUNTIME       runtime checkout to build from. Required; there is
+#                            no default path.
 #   GH_REPO                  owner/repo for the release. Default: this checkout's origin
 #                            as reported by gh.
 #   LINGOSPEAK_RUNTIME_COMMIT  runtime commit recorded in the release notes. The build
@@ -40,7 +40,7 @@
 #   MIRROR_BUCKET            R2 bucket for the mirror upload. Default lingospeak-downloads.
 #   LSW_DOWNLOADS_R2_ACCESS_KEY_ID, LSW_DOWNLOADS_R2_SECRET_ACCESS_KEY
 #                            Bucket-scoped R2 credentials for the mirror upload,
-#                            supplied via Fort at runtime (names only here; values are
+#                            supplied by the maintainer at runtime (names only here; values are
 #                            never printed, logged, or committed). The script maps them
 #                            to AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY for the aws cli
 #                            call only. LSW_DOWNLOADS_R2_ACCESS_KEY_SECRET is accepted
@@ -49,7 +49,7 @@
 #                            https://<account-id>.r2.cloudflarestorage.com. Required for
 #                            a mirror upload; set LSW_DOWNLOADS_R2_ACCOUNT_ID instead and
 #                            the endpoint is built from it. The endpoint is non-secret
-#                            configuration kept beside the credentials in Fort; it is
+#                            configuration kept beside the credentials; it is
 #                            deliberately not derived from any account token, so a
 #                            mirror upload never needs account-level credentials.
 #   AWS_CLI                  aws binary for the mirror upload. Default: aws on PATH.
@@ -91,7 +91,7 @@ check_mirror_env() {
     return 1
   fi
   if [ -z "${LSW_DOWNLOADS_R2_ACCESS_KEY_ID:-}" ] || { [ -z "${LSW_DOWNLOADS_R2_SECRET_ACCESS_KEY:-}" ] && [ -z "${LSW_DOWNLOADS_R2_ACCESS_KEY_SECRET:-}" ]; }; then
-    echo "error: a mirror upload needs LSW_DOWNLOADS_R2_ACCESS_KEY_ID and LSW_DOWNLOADS_R2_SECRET_ACCESS_KEY in the environment (via Fort)" >&2
+    echo "error: a mirror upload needs LSW_DOWNLOADS_R2_ACCESS_KEY_ID and LSW_DOWNLOADS_R2_SECRET_ACCESS_KEY in the environment" >&2
     return 1
   fi
   mirror_endpoint >/dev/null
@@ -402,11 +402,8 @@ fi
 
 RUNTIME="${LINGOSPEAK_RUNTIME:-}"
 if [ -z "$RUNTIME" ]; then
-  if [ -f "$ROOT/../lingospeak-runtime/scripts/build-xcframework.sh" ]; then
-    RUNTIME="$ROOT/../lingospeak-runtime"
-  else
-    RUNTIME="$HOME/Development/lingospeak-runtime"
-  fi
+  echo "error: set LINGOSPEAK_RUNTIME to a runtime checkout" >&2
+  exit 1
 fi
 BUILD="$RUNTIME/scripts/build-xcframework.sh"
 if [ ! -f "$BUILD" ]; then
