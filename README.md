@@ -314,6 +314,13 @@ which play a few seconds of speech through the speakers.
 `scripts/bootstrap.sh` is a build tool, not a check, and stays out of
 this list.
 
+## License
+
+The Swift wrapper source in this repository is MIT licensed; see
+[LICENSE](LICENSE). The engine binary (`LingoSpeakCore.xcframework`) is not
+covered by that license: it is a closed-source binary you use under the
+[LingoSpeak terms](https://lingospeak.ai/terms).
+
 ## Status
 
 Version 0.6.1, macOS and iOS. The engine is a closed-source binary, fetched by SwiftPM as a
