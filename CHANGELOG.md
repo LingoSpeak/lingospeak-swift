@@ -21,7 +21,7 @@ project follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Known
 
-- The Maria packages handed over with this kit carry the TR2 lip model used with the
+- The Maria packages that ship with this release carry the lip model used with
   hosted calls. In Spanish and French the mouth opens a little less wide with it;
   that is hardly seen in a call.
 
