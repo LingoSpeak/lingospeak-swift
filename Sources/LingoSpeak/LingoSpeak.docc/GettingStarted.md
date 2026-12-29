@@ -109,6 +109,9 @@ let engine = try await AvatarEngine.open(maria)
 offline development, ``EngineOptions/metering`` can be turned off.
 
 The engine's models load on its own thread after `open` returns; idle frames are available at once.
+Audio fed before they are ready is kept and drawn as soon as they are, so the first reply can wait
+for the load, a few seconds and longer on a first launch. An app that must know when the models
+are ready can poll ``AvatarEngine/stats`` for `ready`.
 
 ### Show the frames and play their audio
 

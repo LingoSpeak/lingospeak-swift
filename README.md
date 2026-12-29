@@ -140,6 +140,11 @@ await engine.feed(samples, sampleRate: 24_000)
 await engine.flushTail()
 ```
 
+The models load after `open` returns, on the engine's own thread. Audio fed before they are
+ready is kept and drawn as soon as they are, so the first reply can wait for the load, a few
+seconds and longer on a first launch. An app that must know when the models are ready can poll
+`await engine.stats.ready`.
+
 An app that uses the microphone needs `NSMicrophoneUsageDescription` in its Info.plist and, when
 sandboxed, the `com.apple.security.device.audio-input` entitlement.
 
@@ -200,7 +205,10 @@ To run it you also need:
 - Microphone permission, or a WAV file instead of the microphone. The demo's Info.plist
   already carries `NSMicrophoneUsageDescription`, so pressing the microphone button asks for
   permission. Launching with `--input-wav <file>` plays that file as the user's voice and
-  never starts the microphone.
+  never starts the microphone. The demo is sandboxed, so the file must be one it may read:
+  inside `~/Library/Application Support/LingoSpeak/` (the folder its read-only entitlement
+  exception covers) or in the app's own container. A WAV elsewhere fails with "the WAV file
+  cannot be read". The same applies to a package passed with `--avatar <package path>`.
 
 ```sh
 cd Examples/LingoSpeakDemo

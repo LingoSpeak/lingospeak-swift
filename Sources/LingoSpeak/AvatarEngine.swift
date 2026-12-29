@@ -170,6 +170,9 @@ public actor AvatarEngine {
     /// A reply's rate is the rate of its first samples, and its frames carry its audio at that
     /// rate. Audio fed to the same reply later at another rate is converted to it.
     ///
+    /// Audio fed before the models have loaded is kept and drawn once they are ready, so the
+    /// first reply can wait for the load. ``EngineStats/ready`` reports that moment.
+    ///
     /// - Parameters:
     ///   - samples: Mono float32 samples, in any chunk size.
     ///   - sampleRate: Their rate in hertz: a multiple of 25 (so that 40 ms is a whole number of

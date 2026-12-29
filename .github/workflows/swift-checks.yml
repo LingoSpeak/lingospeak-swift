@@ -17,6 +17,12 @@
 #
 # Package.swift declares swift-tools-version 6.0, so the runner must
 # provide a Swift 6 toolchain; macos-15's default Xcode toolchain does.
+#
+# Every job here runs on a Mac machine, the scarce resource. On a
+# pull request they run only when files they exercise changed; they
+# always run on pushes to main, on manual runs, and once a day on
+# the schedule below, so a docs-only change does not queue for a Mac
+# machine while full coverage still happens every day.
 
 name: Swift checks
 
@@ -24,6 +30,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "17 7 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -33,8 +42,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Detect relevant changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      swift: ${{ steps.detect.outputs.swift }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: detect
+        name: Work out whether this change needs the Mac jobs
+        run: |
+          swift="true"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            files=$(git diff --name-only "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}" 2>/dev/null || true)
+            swift="false"
+            case "$files" in
+              *"Sources/"*|*"Tests/"*|*"Examples/"*|*"Package.swift"*|*"Package.resolved"*|*"scripts/"*|*".github/workflows/swift-checks.yml"*) swift="true" ;;
+            esac
+            if [ -z "$files" ]; then
+              swift="true"
+            fi
+          fi
+          echo "swift=$swift" >> "$GITHUB_OUTPUT"
+
   macos:
     name: macOS resolve, build and test
+    if: github.event_name != 'pull_request' || needs.changes.outputs.swift == 'true'
+    needs: [changes]
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -59,6 +96,8 @@ jobs:
 
   consumer:
     name: Consumer verification
+    if: github.event_name != 'pull_request' || needs.changes.outputs.swift == 'true'
+    needs: [changes]
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -80,6 +119,8 @@ jobs:
 
   docc:
     name: DocC documentation builds
+    if: github.event_name != 'pull_request' || needs.changes.outputs.swift == 'true'
+    needs: [changes]
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -93,6 +134,8 @@ jobs:
 
   ios:
     name: iOS builds and simulator tests
+    if: github.event_name != 'pull_request' || needs.changes.outputs.swift == 'true'
+    needs: [changes]
     runs-on: macos-15
     timeout-minutes: 60
     steps:
