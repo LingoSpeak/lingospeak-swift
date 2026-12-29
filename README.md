@@ -205,7 +205,10 @@ To run it you also need:
 - Microphone permission, or a WAV file instead of the microphone. The demo's Info.plist
   already carries `NSMicrophoneUsageDescription`, so pressing the microphone button asks for
   permission. Launching with `--input-wav <file>` plays that file as the user's voice and
-  never starts the microphone.
+  never starts the microphone. The demo is sandboxed, so the file must be one it may read:
+  inside `~/Library/Application Support/LingoSpeak/` (the folder its read-only entitlement
+  exception covers) or in the app's own container. A WAV elsewhere fails with "the WAV file
+  cannot be read". The same applies to a package passed with `--avatar <package path>`.
 
 ```sh
 cd Examples/LingoSpeakDemo

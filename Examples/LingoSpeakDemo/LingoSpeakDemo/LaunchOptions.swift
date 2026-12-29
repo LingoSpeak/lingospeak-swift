@@ -3,7 +3,8 @@ import Foundation
 /// The demo's command line.
 ///
 /// - `--input-wav <file>`: play a WAV file as the user's voice instead of the microphone. The
-///   microphone is never started.
+///   microphone is never started. The demo is sandboxed, so the file must be one it may read
+///   (inside `~/Library/Application Support/LingoSpeak/` or the app's container).
 /// - `--avatar <package path>`: the avatar package to open. Default: Maria's local package.
 /// - `--hold-seconds <n>`: keep the window and the session open for `n` seconds after the turn
 ///   ends. Default 0.
