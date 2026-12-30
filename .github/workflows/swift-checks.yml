@@ -20,9 +20,12 @@
 #
 # Every job here runs on a Mac machine, the scarce resource. On a
 # pull request they run only when files they exercise changed; they
-# always run on pushes to main, on manual runs, and once a day on
-# the schedule below, so a docs-only change does not queue for a Mac
-# machine while full coverage still happens every day.
+# run on manual runs and once a day on the schedule below. Pushes to
+# main do not demand Mac runners: hosted Mac capacity is scarce and a
+# queued Mac job that no runner acquires is cancelled by GitHub,
+# while the daily schedule still covers every push within a day. The
+# four Mac jobs share one job concurrency group, so any run demands
+# one Mac runner at a time.
 
 name: Swift checks
 
@@ -37,9 +40,12 @@ on:
 permissions:
   contents: read
 
+# One group per workflow and commit (per pull request for PR runs):
+# a newer run never cancels a different commit's run, and main is
+# never cancelled. Only a superseded pull request run is cancelled.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
@@ -70,10 +76,13 @@ jobs:
 
   macos:
     name: macOS resolve, build and test
-    if: github.event_name != 'pull_request' || needs.changes.outputs.swift == 'true'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && needs.changes.outputs.swift == 'true')
     needs: [changes]
     runs-on: macos-15
     timeout-minutes: 30
+    concurrency:
+      group: macos-legs
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -96,10 +105,13 @@ jobs:
 
   consumer:
     name: Consumer verification
-    if: github.event_name != 'pull_request' || needs.changes.outputs.swift == 'true'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && needs.changes.outputs.swift == 'true')
     needs: [changes]
     runs-on: macos-15
     timeout-minutes: 30
+    concurrency:
+      group: macos-legs
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -119,10 +131,13 @@ jobs:
 
   docc:
     name: DocC documentation builds
-    if: github.event_name != 'pull_request' || needs.changes.outputs.swift == 'true'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && needs.changes.outputs.swift == 'true')
     needs: [changes]
     runs-on: macos-15
     timeout-minutes: 30
+    concurrency:
+      group: macos-legs
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -134,10 +149,13 @@ jobs:
 
   ios:
     name: iOS builds and simulator tests
-    if: github.event_name != 'pull_request' || needs.changes.outputs.swift == 'true'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && needs.changes.outputs.swift == 'true')
     needs: [changes]
     runs-on: macos-15
     timeout-minutes: 60
+    concurrency:
+      group: macos-legs
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
