@@ -5,7 +5,9 @@ name: Retry jobs that never got a runner
 # rerun_lost_runners.py reruns such a run's failed jobs once (first
 # attempt only, and only when every job that did not pass lost its
 # runner this way), so the job gets its run without masking a real
-# failure. See that script for the exact signature and guards.
+# failure. It covers the Swift checks and Daily workflows, which both
+# run on hosted Mac runners. See that script for the exact signature
+# and guards.
 
 on:
   schedule:
@@ -31,4 +33,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           QUEUE_RETRY_WORKFLOW: swift-checks.yml
+        run: python3 scripts/rerun_lost_runners.py
+      - name: Rerun daily runs whose only failed jobs never got a runner
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          QUEUE_RETRY_WORKFLOW: daily.yml
         run: python3 scripts/rerun_lost_runners.py
