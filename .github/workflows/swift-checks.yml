@@ -24,8 +24,8 @@
 # main do not demand Mac runners: hosted Mac capacity is scarce and a
 # queued Mac job that no runner acquires is cancelled by GitHub,
 # while the daily schedule still covers every push within a day. The
-# four Mac jobs share one job concurrency group, so any run demands
-# one Mac runner at a time.
+# Mac jobs run one after another (each needs the previous one), so
+# any run demands one Mac runner at a time.
 
 name: Swift checks
 
@@ -80,9 +80,6 @@ jobs:
     needs: [changes]
     runs-on: macos-15
     timeout-minutes: 30
-    concurrency:
-      group: macos-legs
-      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -105,13 +102,12 @@ jobs:
 
   consumer:
     name: Consumer verification
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && needs.changes.outputs.swift == 'true')
-    needs: [changes]
+    # Runs after the macOS job whatever its result, so one Mac runner
+    # at a time is demanded without a skipped predecessor skipping it.
+    if: always() && needs.changes.result == 'success' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && needs.changes.outputs.swift == 'true'))
+    needs: [changes, macos]
     runs-on: macos-15
     timeout-minutes: 30
-    concurrency:
-      group: macos-legs
-      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -131,13 +127,10 @@ jobs:
 
   docc:
     name: DocC documentation builds
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && needs.changes.outputs.swift == 'true')
-    needs: [changes]
+    if: always() && needs.changes.result == 'success' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && needs.changes.outputs.swift == 'true'))
+    needs: [changes, consumer]
     runs-on: macos-15
     timeout-minutes: 30
-    concurrency:
-      group: macos-legs
-      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -149,13 +142,10 @@ jobs:
 
   ios:
     name: iOS builds and simulator tests
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && needs.changes.outputs.swift == 'true')
-    needs: [changes]
+    if: always() && needs.changes.result == 'success' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && needs.changes.outputs.swift == 'true'))
+    needs: [changes, docc]
     runs-on: macos-15
     timeout-minutes: 60
-    concurrency:
-      group: macos-legs
-      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
