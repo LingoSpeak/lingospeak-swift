@@ -153,6 +153,20 @@ AvatarView(engine: engine, showsFrameRate: false, onShow: { frame, hostTime in
 })
 ```
 
+An app that plays a frame's audio itself hears it only after its loudspeaker's latency, while
+the picture is already on screen. Pass `pictureDelay` — the seconds between handing a frame's
+audio to your player and hearing it, such as `AVAudioPlayerNode.outputPresentationLatency`, or
+`AVAudioSession.outputLatency` on iPhone — and `AvatarView` shows each picture that long after
+it arrives, so the lips stay with the voice. The delay may change while a call runs, when the
+loudspeaker changes; the view adopts a new value for the pictures still waiting. The default
+is 0: pictures are shown as they arrive.
+
+```swift
+player.play()
+let delay = player.outputPresentationLatency
+AvatarView(engine: engine, pictureDelay: delay)
+```
+
 To make Maria say something, feed the engine audio. A reply starts with the first samples and ends
 with ``AvatarEngine/flushTail()``:
 

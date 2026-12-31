@@ -13,6 +13,9 @@ project follows [Keep a Changelog](https://keepachangelog.com/).
   opened, counted where each repeat is decided.
 - `AvatarView(engine:showsFrameRate:onShow:)`: reports each picture shown, with the frame shown
   and the host time in seconds at which it goes on screen.
+- `AvatarView`'s `pictureDelay`: shows each picture that many seconds after it arrives, for
+  an app that plays a frame's audio itself through a loudspeaker or display with latency.
+  A delay changed during a call applies to the pictures still waiting at once.
 
 ## [0.6.2] - 2026-12-31
 

@@ -35,15 +35,18 @@ import SwiftUI
 /// played by a `VoiceAgent`, or by the app.
 ///
 /// Pass `onShow` to be told when each picture goes on screen: see
-/// ``AvatarView/init(engine:showsFrameRate:onShow:)`` for exactly what is reported, and when.
+/// ``AvatarView/init(engine:showsFrameRate:pictureDelay:onShow:)`` for exactly what is reported, and when.
 public struct AvatarView {
     /// The engine whose frames are shown.
     public let engine: AvatarEngine
     /// Whether a small overlay in the top-left corner shows the frames per second, updated once
     /// a second.
     public let showsFrameRate: Bool
+    /// How long after a frame arrives its picture is shown, in seconds. See
+    /// ``AvatarView/init(engine:showsFrameRate:pictureDelay:onShow:)``.
+    public let pictureDelay: TimeInterval
     /// Reports each picture shown, or `nil` when no report is wanted. See
-    /// ``AvatarView/init(engine:showsFrameRate:onShow:)``.
+    /// ``AvatarView/init(engine:showsFrameRate:pictureDelay:onShow:)``.
     public let onShow: (@MainActor (AvatarFrame, TimeInterval) -> Void)?
 
     /// A view of `engine`'s frames.
@@ -51,6 +54,30 @@ public struct AvatarView {
     /// - Parameters:
     ///   - engine: The engine to show.
     ///   - showsFrameRate: Whether to show the frames-per-second overlay. Default `false`.
+    ///   - pictureDelay: How long after a frame arrives at the view its picture is shown, in
+    ///     seconds. Default 0, and then pictures are shown as they arrive. Set it to the time
+    ///     between handing a frame's audio to your player and hearing it, so the lips stay
+    ///     with the voice on a loudspeaker or a display that adds latency:
+    ///
+    ///     ```swift
+    ///     player.play()
+    ///     let delay = player.outputPresentationLatency
+    ///     AvatarView(engine: engine, pictureDelay: delay)
+    ///     ```
+    ///
+    ///     An app that plays to the device's output can take `AVAudioSession.outputLatency`
+    ///     on iPhone instead. The delay may change while a call runs, when the loudspeaker
+    ///     changes: pass the new value and the view adopts it for the pictures still waiting.
+    ///     A value over 1 second is treated as 1 second, and a negative or non-finite value
+    ///     as 0.
+    ///
+    ///     With a delay the view stamps each frame as it arrives and shows it from a short
+    ///     queue when it is due, without slowing the reading of the stream, in arrival order
+    ///     and with the distances between pictures as they arrived: no frame is shown twice
+    ///     or skipped for a constant delay. If the delay grows, the picture on screen stays
+    ///     until the next one is due, at most the growth longer; if it shrinks, the pictures
+    ///     already due go by, with no jump larger than the shrinkage. Only when a picture is
+    ///     shown changes: no picture is made, blended or sped up or slowed down.
     ///   - onShow: Reports every picture the view shows. Default `nil`, and then the view takes
     ///     no host time and calls nothing for a frame.
     ///
@@ -83,12 +110,19 @@ public struct AvatarView {
     ///     screen does not change. Idle frames are reported too. When the view value changes,
     ///     the closure from the newest value is the one called for the frames shown from then on.
     public init(
-        engine: AvatarEngine, showsFrameRate: Bool = false,
+        engine: AvatarEngine, showsFrameRate: Bool = false, pictureDelay: TimeInterval = 0,
         onShow: (@MainActor (AvatarFrame, TimeInterval) -> Void)? = nil
     ) {
         self.engine = engine
         self.showsFrameRate = showsFrameRate
+        self.pictureDelay = Self.sanitizedPictureDelay(pictureDelay)
         self.onShow = onShow
+    }
+
+    /// The delay the view applies: at most 1 second, and 0 for a negative or non-finite value.
+    static func sanitizedPictureDelay(_ delay: TimeInterval) -> TimeInterval {
+        guard delay.isFinite, delay > 0 else { return 0 }
+        return min(delay, 1)
     }
 
     /// Makes the object that reads the frames for the view.
@@ -105,6 +139,9 @@ public struct AvatarView {
     public final class Coordinator {
         private weak var view: AvatarLayerView?
         private var engine: AvatarEngine?
+        private var pictureDelay: TimeInterval = 0
+        private var delayed = DelayedPictureQueue()
+        private var showingTask: Task<Void, Never>?
         private var onShow: (@MainActor (AvatarFrame, TimeInterval) -> Void)?
         private var frameTask: Task<Void, Never>?
         private var rateTask: Task<Void, Never>?
@@ -117,34 +154,101 @@ public struct AvatarView {
         /// Shows `engine` in `view`, starting a new subscription when either changed.
         func attach(
             _ view: AvatarLayerView, engine: AvatarEngine, showsFrameRate: Bool,
+            pictureDelay: TimeInterval,
             onShow: (@MainActor (AvatarFrame, TimeInterval) -> Void)?
         ) {
             view.showsFrameRate = showsFrameRate
             self.onShow = onShow
+            // Adopted before the early return, like `onShow`: a changed delay applies to
+            // the pictures still waiting, whose due times are computed from it. The showing
+            // task is woken by restarting it, so a shrink takes effect at once instead of
+            // only when its sleep to the old due time ends; a grow needs no wake (the task
+            // rechecks at the old due time and waits the rest), but restarting is harmless.
+            let delay = AvatarView.sanitizedPictureDelay(pictureDelay)
+            let delayChanged = delay != self.pictureDelay
+            self.pictureDelay = delay
             updateRateTask(showsFrameRate)
             if self.view === view, self.engine === engine, frameTask != nil {
+                if delayChanged {
+                    showingTask?.cancel()
+                    showingTask = nil
+                }
+                ensureShowingTask()
                 return
             }
             frameTask?.cancel()
+            showingTask?.cancel()
+            showingTask = nil
+            delayed.removeAll()
             self.view = view
             self.engine = engine
             frameTask = Task { [weak self] in
                 let frames = await engine.frames()
                 for await frame in frames {
                     guard let self else { return }
-                    self.show(frame)
+                    self.receive(frame)
                 }
             }
         }
 
-        /// Stops reading frames.
+        /// Stops reading frames and empties the delayed queue.
         func detach() {
             frameTask?.cancel()
             frameTask = nil
+            showingTask?.cancel()
+            showingTask = nil
+            delayed.removeAll()
+            pictureDelay = 0
             rateTask?.cancel()
             rateTask = nil
             engine = nil
-            onShow = nil
+            // `onShow` is kept: the subscription is cancelled, so nothing is reported any
+            // more, and the coordinator is dropped with the view anyway.
+        }
+
+        /// One frame arrived from the subscription. With no delay and nothing waiting it is
+        /// shown at once, the unchanged path; otherwise it is stamped with its arrival host
+        /// time and queued, and reading goes on without waiting for it to be due.
+        private func receive(_ frame: AvatarFrame) {
+            if pictureDelay == 0, delayed.isEmpty {
+                show(frame)
+                return
+            }
+            delayed.enqueue(frame, arrival: CACurrentMediaTime())
+            ensureShowingTask()
+        }
+
+        /// Shows queued frames as they fall due. Runs apart from reading, so waiting for a
+        /// due time never slows the reading; it ends when the queue is empty, and a stream
+        /// that ends leaves the queued frames to be shown at their due times.
+        private func ensureShowingTask() {
+            guard showingTask == nil, !delayed.isEmpty else { return }
+            showingTask = Task { [weak self] in
+                while let self {
+                    guard
+                        let frame = delayed.popDue(
+                            now: CACurrentMediaTime(), pictureDelay: pictureDelay)
+                    else {
+                        guard
+                            let due = delayed.nextDue(pictureDelay: pictureDelay)
+                        else {
+                            showingTask = nil
+                            return
+                        }
+                        let wait = due - CACurrentMediaTime()
+                        if wait > 0 {
+                            try? await Task.sleep(for: .seconds(wait))
+                        }
+                        if Task.isCancelled {
+                            // Detach or a new engine already cleared the handle (and the
+                            // queue); this task must not clear a newer task's handle.
+                            return
+                        }
+                        continue
+                    }
+                    show(frame)
+                }
+            }
         }
 
         /// Shows a frame in the view. Internal, so tests can show a frame without a running
@@ -194,13 +298,50 @@ public struct AvatarView {
     }
 }
 
+/// Pictures waiting for their delayed moment, in arrival order, each stamped with its
+/// arrival host time (seconds, `CACurrentMediaTime()`). A picture is due when the current
+/// delay has passed since it arrived, so a constant delay keeps the distances between
+/// pictures exactly as they arrived, a grown delay holds the next picture at most the
+/// growth longer, and a shrunk delay lets the already-due pictures go by with no jump
+/// larger than the shrinkage. Pure: times are passed in, so tests drive it with made-up
+/// arrivals and an injected clock.
+struct DelayedPictureQueue {
+    private var pending: [(frame: AvatarFrame, arrival: TimeInterval)] = []
+
+    var isEmpty: Bool { pending.isEmpty }
+
+    /// Adds a frame that arrived at `arrival`.
+    mutating func enqueue(_ frame: AvatarFrame, arrival: TimeInterval) {
+        pending.append((frame, arrival))
+    }
+
+    /// Drops every waiting picture (the view went away or shows another engine).
+    mutating func removeAll() {
+        pending.removeAll(keepingCapacity: false)
+    }
+
+    /// When the oldest waiting picture is due under `pictureDelay`, or `nil` when none waits.
+    func nextDue(pictureDelay: TimeInterval) -> TimeInterval? {
+        pending.first.map { $0.arrival + pictureDelay }
+    }
+
+    /// The oldest waiting picture, when it is due at `now` under `pictureDelay`; otherwise
+    /// `nil`, and nothing later is shown ahead of it.
+    mutating func popDue(now: TimeInterval, pictureDelay: TimeInterval) -> AvatarFrame? {
+        guard let first = pending.first, now >= first.arrival + pictureDelay else { return nil }
+        pending.removeFirst()
+        return first.frame
+    }
+}
+
 #if os(macOS)
     extension AvatarView: NSViewRepresentable {
         /// Makes the layer-backed view that shows the frames.
         public func makeNSView(context: Context) -> NSView {
             let view = AvatarLayerView(frame: .zero)
             context.coordinator.attach(
-                view, engine: engine, showsFrameRate: showsFrameRate, onShow: onShow)
+                view, engine: engine, showsFrameRate: showsFrameRate, pictureDelay: pictureDelay,
+                onShow: onShow)
             return view
         }
 
@@ -208,7 +349,8 @@ public struct AvatarView {
         public func updateNSView(_ nsView: NSView, context: Context) {
             guard let view = nsView as? AvatarLayerView else { return }
             context.coordinator.attach(
-                view, engine: engine, showsFrameRate: showsFrameRate, onShow: onShow)
+                view, engine: engine, showsFrameRate: showsFrameRate, pictureDelay: pictureDelay,
+                onShow: onShow)
         }
 
         /// Cancels the frame subscription when the view goes away.
@@ -273,7 +415,8 @@ public struct AvatarView {
         public func makeUIView(context: Context) -> UIView {
             let view = AvatarLayerView(frame: .zero)
             context.coordinator.attach(
-                view, engine: engine, showsFrameRate: showsFrameRate, onShow: onShow)
+                view, engine: engine, showsFrameRate: showsFrameRate, pictureDelay: pictureDelay,
+                onShow: onShow)
             return view
         }
 
@@ -281,7 +424,8 @@ public struct AvatarView {
         public func updateUIView(_ uiView: UIView, context: Context) {
             guard let view = uiView as? AvatarLayerView else { return }
             context.coordinator.attach(
-                view, engine: engine, showsFrameRate: showsFrameRate, onShow: onShow)
+                view, engine: engine, showsFrameRate: showsFrameRate, pictureDelay: pictureDelay,
+                onShow: onShow)
         }
 
         /// Cancels the frame subscription when the view goes away.
