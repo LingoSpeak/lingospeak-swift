@@ -3,6 +3,18 @@
 All notable changes to the LingoSpeak Swift SDK are recorded here. This
 project follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.6.2] - 2026-12-31
+
+### Fixed
+
+- A slow reader no longer loses sound. `frames()` now delivers every frame's
+  audio in order, however long the reader stood still; pictures are bounded
+  instead (at most 25 distinct pictures per subscriber), and frames past the
+  bound arrive carrying the last kept picture repeated, with their own audio.
+- With the next runtime, a reply's closing pictures after a stop are drawn
+  from the silence that was actually heard, and a repeated interrupt no
+  longer composes a second close from a stale one.
+
 ## [0.6.1] - 2026-12-28
 
 0.6.0 was never released separately; its changes ship in 0.6.1.
