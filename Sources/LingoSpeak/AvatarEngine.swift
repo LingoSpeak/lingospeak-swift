@@ -14,7 +14,7 @@ import LingoSpeakCore
 /// let engine = try await AvatarEngine.open(maria)
 /// Task {
 ///     for await frame in await engine.frames() {
-///         if let picture = frame.pixelBuffer { show(picture) }  // nil: picture dropped, last holds
+///         show(frame.pixelBuffer)
 ///         play(frame.audio)
 ///     }
 /// }
@@ -80,24 +80,27 @@ public actor AvatarEngine {
     private var finalStats: EngineStats?
     private var loggedFailures: Set<String> = []
 
-    /// Pictures a subscriber's backlog keeps for a reader that falls behind: one second at
-    /// 25 fps. Beyond this many pictures the oldest pictures are dropped and their frames
-    /// arrive with `pixelBuffer == nil`, their audio intact. See ``frames()``.
+    /// Distinct pictures a subscriber's backlog keeps for a reader that falls behind: one
+    /// second at 25 fps. Beyond this many, the oldest frames arrive carrying the last kept
+    /// picture repeated, their audio intact. See ``frames()``.
     static let frameBufferLimit = 25
 
     /// One `frames()` subscriber's backlog: the frames handed out faster than its reader took
     /// them, the reader's suspended pull (there is one only while the backlog is empty), and
     /// the picture counts the bound is kept and measured by.
-    struct FrameSubscriber {
+    struct FrameSubscriber: @unchecked Sendable {
         var queue: [AvatarFrame] = []
         /// Index of the oldest undelivered frame in `queue`; the consumed prefix is dropped
         /// in batches, so delivering from a long backlog stays flat instead of shifting
         /// the whole queue per frame.
         var head = 0
-        /// Absolute index in `queue` of the oldest undelivered picture-bearing frame, or
-        /// `nil` when there is none: where the next picture drop starts, kept current as
-        /// frames are delivered and dropped so a long pause costs no rescans.
+        /// Absolute index in `queue` of the oldest undelivered frame still carrying its own
+        /// picture, or `nil` when there is none: where the next picture drop starts, kept
+        /// current as frames are delivered and dropped so a long pause costs no rescans.
         var firstPicture: Int?
+        /// The last picture this subscriber was handed with a frame of its own, repeated on
+        /// frames whose own picture is dropped. Kept across an empty backlog.
+        var lastKeptPicture: CVPixelBuffer?
         var waiters: [CheckedContinuation<AvatarFrame?, Never>] = []
         var finished = false
         var bufferedPictures = 0
@@ -253,16 +256,17 @@ public actor AvatarEngine {
     /// Audio is never dropped for a slow reader, in either pacing: every frame the pump hands out
     /// is delivered, with its 40 ms of audio, in order, however long the reader stood still, so no
     /// part of a reply is lost. Pictures are bounded instead of the frames that carry them: a
-    /// subscriber's backlog keeps at most ``frameBufferLimit`` pictures (25 frames, one second at
-    /// 25 fps), and when a reader is further behind than that, the oldest pictures are dropped
-    /// first and their frames arrive with ``AvatarFrame/pixelBuffer`` as `nil`
-    /// (``AvatarFrame/hasPicture`` is then false) and their audio intact, so the last picture
-    /// holds until a kept picture arrives. Picture memory per subscriber therefore stays at most
-    /// 25 pictures, about 25 MB at 512 by 512 BGRA (each picture is `width` by `height` by 4
-    /// bytes), while the unread audio itself necessarily accumulates at 40 ms a frame, about
-    /// 2.6 KB a frame at 16 kHz, until the reader reads it or the stream ends. Cancelling the
-    /// reading task ends the stream and frees its backlog. The streams end when the engine shuts
-    /// down, after the frames already queued have been delivered.
+    /// subscriber's backlog keeps at most ``frameBufferLimit`` distinct pictures (25 frames, one
+    /// second at 25 fps), and when a reader is further behind than that, the oldest pictures are
+    /// dropped first and those frames arrive carrying the last kept picture repeated instead
+    /// (the same buffer, no copy), with their own audio: the last picture shown simply holds
+    /// until a kept picture arrives. Picture memory per subscriber therefore stays at most 25
+    /// distinct pictures, about 25 MB at 512 by 512 BGRA (each picture is `width` by `height`
+    /// by 4 bytes; a repeated picture retains nothing new), while the unread audio itself
+    /// necessarily accumulates at 40 ms a frame, about 2.6 KB a frame at 16 kHz, until the
+    /// reader reads it or the stream ends. Cancelling the reading task ends the stream and
+    /// frees its backlog. The streams end when the engine shuts down, after the frames already
+    /// queued have been delivered.
     public func frames() -> AsyncStream<AvatarFrame> {
         guard handle != nil else {
             return AsyncStream(unfolding: { nil as AvatarFrame? })
@@ -421,9 +425,10 @@ public actor AvatarEngine {
         if subscriber.head < subscriber.queue.count {
             let frame = subscriber.queue[subscriber.head]
             subscriber.head += 1
-            if let picture = frame.pixelBuffer {
+            if !frame.isRepeatedPicture {
                 subscriber.bufferedPictures -= 1
-                subscriber.bufferedPictureBytes -= Self.pictureBytes(picture)
+                subscriber.bufferedPictureBytes -= Self.pictureBytes(frame.pixelBuffer)
+                subscriber.lastKeptPicture = frame.pixelBuffer
                 if subscriber.firstPicture == subscriber.head - 1 {
                     subscriber.firstPicture = Self.firstPicture(
                         in: subscriber.queue, from: subscriber.head)
@@ -465,9 +470,10 @@ public actor AvatarEngine {
         CVPixelBufferGetBytesPerRow(picture) * CVPixelBufferGetHeight(picture)
     }
 
-    /// The index of the first picture-bearing frame in `queue` at or after `start`.
+    /// The index of the first frame in `queue` at or after `start` still carrying its own
+    /// picture (a repeated picture is not a kept one).
     private static func firstPicture(in queue: [AvatarFrame], from start: Int) -> Int? {
-        queue[start...].firstIndex(where: { $0.pixelBuffer != nil })
+        queue[start...].firstIndex(where: { !$0.isRepeatedPicture })
     }
 
     /// Each subscriber's picture backlog now and at its peak, for tests: the counts the
@@ -780,9 +786,10 @@ public actor AvatarEngine {
     }
 
     /// Hands a frame to every subscriber: straight to a waiting pull when there is one,
-    /// otherwise onto the subscriber's backlog, its picture dropped (oldest first) once
-    /// the backlog holds more than ``frameBufferLimit`` pictures. Returns whether a pull
-    /// was waiting. Audio is never dropped here: a queued frame keeps its audio whole.
+    /// otherwise onto the subscriber's backlog, its picture dropped (oldest first, the
+    /// last kept picture repeated in its place) once the backlog holds more than
+    /// ``frameBufferLimit`` distinct pictures. Returns whether a pull was waiting.
+    /// Audio is never dropped here: a queued frame keeps its audio whole.
     @discardableResult
     private func publish(_ frame: AvatarFrame) -> Bool {
         var servedWaiter = false
@@ -790,6 +797,7 @@ public actor AvatarEngine {
             guard var subscriber = frameSubscribers[id], !subscriber.finished else { continue }
             if !subscriber.waiters.isEmpty {
                 let waiter = subscriber.waiters.removeFirst()
+                subscriber.lastKeptPicture = frame.pixelBuffer
                 frameSubscribers[id] = subscriber
                 waiter.resume(returning: frame)
                 servedWaiter = true
@@ -802,9 +810,9 @@ public actor AvatarEngine {
             }
             let appended = subscriber.queue.count
             subscriber.queue.append(frame)
-            if let picture = frame.pixelBuffer {
+            if !frame.isRepeatedPicture {
                 subscriber.bufferedPictures += 1
-                subscriber.bufferedPictureBytes += Self.pictureBytes(picture)
+                subscriber.bufferedPictureBytes += Self.pictureBytes(frame.pixelBuffer)
                 if subscriber.firstPicture == nil {
                     subscriber.firstPicture = appended
                 }
@@ -812,13 +820,24 @@ public actor AvatarEngine {
             while subscriber.bufferedPictures > Self.frameBufferLimit,
                 let oldest = subscriber.firstPicture
             {
-                let dropped = subscriber.queue[oldest]
-                if let picture = dropped.pixelBuffer {
-                    subscriber.bufferedPictureBytes -= Self.pictureBytes(picture)
+                // The last kept picture stands in for the dropped one: the newest kept
+                // picture in the backlog until this subscriber has been handed one of
+                // its own, frozen then so every frame dropped in the same pause repeats
+                // the one picture. A repeat retains no new buffer and counts nothing.
+                let repeated: CVPixelBuffer
+                if let kept = subscriber.lastKeptPicture {
+                    repeated = kept
+                } else if let newest = subscriber.queue.last(where: { !$0.isRepeatedPicture }) {
+                    repeated = newest.pixelBuffer
+                    subscriber.lastKeptPicture = repeated
+                } else {
+                    break
                 }
+                let dropped = subscriber.queue[oldest]
+                subscriber.bufferedPictureBytes -= Self.pictureBytes(dropped.pixelBuffer)
                 subscriber.bufferedPictures -= 1
                 subscriber.droppedPictures += 1
-                subscriber.queue[oldest] = dropped.withoutPicture()
+                subscriber.queue[oldest] = dropped.withRepeatedPicture(repeated)
                 subscriber.firstPicture = Self.firstPicture(
                     in: subscriber.queue, from: oldest + 1)
             }

@@ -305,14 +305,13 @@ private func placeFrameRateLayer(_ frameRateLayer: CATextLayer, in bounds: CGRec
     CATransaction.commit()
 }
 
-/// Shows a frame: the layer's contents become the frame's IOSurface. A frame without a
-/// picture (dropped for a reader that fell behind) leaves the last picture held.
+/// Shows a frame: the layer's contents become the frame's IOSurface.
 @MainActor
 private func setContents(of layer: CALayer?, to frame: AvatarFrame) {
-    guard let layer, let picture = frame.pixelBuffer else { return }
+    guard let layer else { return }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    if let surface = CVPixelBufferGetIOSurface(picture)?.takeUnretainedValue() {
+    if let surface = CVPixelBufferGetIOSurface(frame.pixelBuffer)?.takeUnretainedValue() {
         layer.contents = surface
     } else {
         layer.contents = frame.image

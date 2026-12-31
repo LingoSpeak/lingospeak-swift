@@ -133,7 +133,7 @@ Without the voice agent, feed the engine your own audio and read its frames:
 
 ```swift
 for await frame in await engine.frames() {
-    // frame.pixelBuffer: 512 x 512 BGRA, IOSurface-backed (nil when dropped for a slow reader)
+    // frame.pixelBuffer: 512 x 512 BGRA, IOSurface-backed
     // frame.audio: the 40 ms this frame shows, at frame.audioRate
 }
 await engine.feed(samples, sampleRate: 24_000)

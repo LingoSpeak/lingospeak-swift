@@ -13,20 +13,20 @@ import VideoToolbox
 /// Reply frames carry the reply's audio, aligned with the picture: show the frame and play its
 /// ``audio`` at the same moment. Idle frames (``isIdle``) carry 40 ms of silence.
 ///
-/// A frame from ``AvatarEngine/frames()`` can arrive without a picture: when its reader fell
+/// A frame from ``AvatarEngine/frames()`` can carry a repeated picture: when its reader fell
 /// behind by more than the picture bound, the oldest pictures are dropped first and the frame
-/// arrives with ``pixelBuffer`` as `nil` and its audio intact (``hasPicture`` is then false), so
-/// picture memory stays bounded while no audio is lost. Show the last picture until a frame
-/// with a picture arrives, and play every frame's audio either way.
+/// arrives with the last kept picture again (the same buffer, no copy) and its own audio, so
+/// picture memory stays bounded while no audio is lost. Showing the repeat is showing the last
+/// picture held, which is what a slow reader's screen does anyway.
 public struct AvatarFrame: @unchecked Sendable {
     /// The frame's position in the engine's output, from 0. Reply frames count from the start of
     /// their reply.
     public let index: Int
     /// The picture: BGRA, 8 bits a channel, IOSurface-backed, so it can be shown in a layer or a
-    /// Metal texture without another copy. `nil` when this frame's picture was dropped for a
-    /// reader that fell behind (see the type documentation); ``width`` and ``height`` still give
-    /// the size the picture would have had.
-    public let pixelBuffer: CVPixelBuffer?
+    /// Metal texture without another copy. On a frame whose picture was dropped for a reader
+    /// that fell behind (see the type documentation) this is the last kept picture repeated,
+    /// the same buffer as on the frame that kept it.
+    public let pixelBuffer: CVPixelBuffer
     /// The audio this frame shows: mono float32 at ``audioRate``, exactly 40 ms
     /// (`audioRate / 25` samples).
     public let audio: AVAudioPCMBuffer
@@ -43,40 +43,33 @@ public struct AvatarFrame: @unchecked Sendable {
     /// Where this frame's audio plays on the voice agent's player, when the player paces the
     /// frames; `nil` otherwise.
     let playoutTime: PlayoutTime?
-
-    /// The picture's width in pixels, kept even when ``pixelBuffer`` is `nil`.
-    let pictureWidth: Int
-    /// The picture's height in pixels, kept even when ``pixelBuffer`` is `nil`.
-    let pictureHeight: Int
+    /// Whether ``pixelBuffer`` is a repeated last kept picture rather than this frame's own:
+    /// set only on frames `frames()` hands a subscriber that fell behind by more than the
+    /// picture bound. Internal: consumers need not tell the two apart.
+    let isRepeatedPicture: Bool
 
     /// Whether this frame belongs to no reply: the avatar idling, or the closing frame of an
     /// interrupted reply.
     public var isIdle: Bool { audioTime == nil }
 
-    /// Whether this frame carries a picture: false only when the picture was dropped for a
-    /// reader that fell behind by more than the picture bound (see ``AvatarEngine/frames()``).
-    public var hasPicture: Bool { pixelBuffer != nil }
-
-    /// The picture as an image, made from ``pixelBuffer`` on each call, or `nil` when the frame
-    /// has no picture. Prefer the pixel buffer for display; this is for saving or inspecting a
-    /// frame.
+    /// The picture as an image, made from ``pixelBuffer`` on each call. Prefer the pixel buffer
+    /// for display; this is for saving or inspecting a frame.
     public var image: CGImage? {
-        guard let pixelBuffer else { return nil }
         var image: CGImage?
         VTCreateCGImageFromCVPixelBuffer(pixelBuffer, options: nil, imageOut: &image)
         return image
     }
 
     /// The width of the picture in pixels.
-    public var width: Int { pictureWidth }
+    public var width: Int { CVPixelBufferGetWidth(pixelBuffer) }
 
     /// The height of the picture in pixels.
-    public var height: Int { pictureHeight }
+    public var height: Int { CVPixelBufferGetHeight(pixelBuffer) }
 
     init(
-        index: Int, pixelBuffer: CVPixelBuffer?, audio: AVAudioPCMBuffer, audioRate: Double,
+        index: Int, pixelBuffer: CVPixelBuffer, audio: AVAudioPCMBuffer, audioRate: Double,
         isSpeech: Bool, endsReply: Bool, audioTime: TimeInterval?, playoutTime: PlayoutTime? = nil,
-        pictureWidth: Int? = nil, pictureHeight: Int? = nil
+        isRepeatedPicture: Bool = false
     ) {
         self.index = index
         self.pixelBuffer = pixelBuffer
@@ -86,10 +79,7 @@ public struct AvatarFrame: @unchecked Sendable {
         self.endsReply = endsReply
         self.audioTime = audioTime
         self.playoutTime = playoutTime
-        self.pictureWidth =
-            pictureWidth ?? pixelBuffer.map { CVPixelBufferGetWidth($0) } ?? 0
-        self.pictureHeight =
-            pictureHeight ?? pixelBuffer.map { CVPixelBufferGetHeight($0) } ?? 0
+        self.isRepeatedPicture = isRepeatedPicture
     }
 
     /// The same frame, with its audio placed at `sample` on a player's timeline.
@@ -98,15 +88,16 @@ public struct AvatarFrame: @unchecked Sendable {
             index: index, pixelBuffer: pixelBuffer, audio: audio, audioRate: audioRate,
             isSpeech: isSpeech, endsReply: endsReply, audioTime: audioTime,
             playoutTime: PlayoutTime(sample: sample, rate: rate),
-            pictureWidth: pictureWidth, pictureHeight: pictureHeight)
+            isRepeatedPicture: isRepeatedPicture)
     }
 
-    /// The same frame with its picture dropped: the audio and every other field are kept, and
-    /// no picture is retained for it.
-    func withoutPicture() -> AvatarFrame {
+    /// The same frame with its picture dropped: `picture` (the last kept picture) stands in
+    /// for this frame's own, and no new picture is retained for it. The audio and every other
+    /// field are this frame's own.
+    func withRepeatedPicture(_ picture: CVPixelBuffer) -> AvatarFrame {
         AvatarFrame(
-            index: index, pixelBuffer: nil, audio: audio, audioRate: audioRate,
+            index: index, pixelBuffer: picture, audio: audio, audioRate: audioRate,
             isSpeech: isSpeech, endsReply: endsReply, audioTime: audioTime,
-            playoutTime: playoutTime, pictureWidth: pictureWidth, pictureHeight: pictureHeight)
+            playoutTime: playoutTime, isRepeatedPicture: true)
     }
 }
