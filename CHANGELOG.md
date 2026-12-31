@@ -3,7 +3,7 @@
 All notable changes to the LingoSpeak Swift SDK are recorded here. This
 project follows [Keep a Changelog](https://keepachangelog.com/).
 
-## [Unreleased]
+## [0.7.0] - 2026-12-31
 
 ### Added
 
@@ -16,8 +16,6 @@ project follows [Keep a Changelog](https://keepachangelog.com/).
 - `AvatarView`'s `pictureDelay`: shows each picture that many seconds after it arrives, for
   an app that plays a frame's audio itself through a loudspeaker or display with latency.
   A delay changed during a call applies to the pictures still waiting at once.
-
-## [0.6.2] - 2026-12-31
 
 ### Fixed
 
