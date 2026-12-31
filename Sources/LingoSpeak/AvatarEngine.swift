@@ -75,6 +75,7 @@ public actor AvatarEngine {
     private var playout = Playout()
     private var output: (any PlayoutOutput)?
     private var driven = DrivenPlayout()
+    private var heardPos = HeardPosition()
     private var leases = 0
     private var closePending = false
     private var finalStats: EngineStats?
@@ -334,6 +335,11 @@ public actor AvatarEngine {
         return result
     }
 
+    /// How much of the played sound the listener has heard, in seconds, across every timeline reset.
+    public var heardPosition: Double {
+        heardPos.seconds
+    }
+
     /// Closes the engine: the pump stops, the streams end, the render thread exits, and the
     /// metering session ends with its last report. Calls after this do nothing.
     ///
@@ -349,6 +355,7 @@ public actor AvatarEngine {
         eventSubscribers.removeAll()
         output = nil
         driven = DrivenPlayout()
+        heardPos = HeardPosition()
         if leases > 0 {
             // A voice agent is being created with the handle: it is closed when handed back.
             closePending = true
@@ -556,6 +563,13 @@ public actor AvatarEngine {
         return interval
     }
 
+    /// Reads the player and folds the reading into ``heardPosition``.
+    private func pollReading(_ output: any PlayoutOutput) -> PlayoutReading? {
+        guard let reading = output.reading() else { return nil }
+        heardPos.observe(reading)
+        return reading
+    }
+
     /// One tick with a player as the clock.
     ///
     /// Pictures whose audio the player is heard reaching are handed out, except a picture
@@ -571,7 +585,7 @@ public actor AvatarEngine {
     private func drivenStep(
         _ handle: OpaquePointer, output: any PlayoutOutput, now: ContinuousClock.Instant
     ) {
-        guard var reading = output.reading() else {
+        guard var reading = pollReading(output) else {
             // The player is not playing yet. Held pictures still come first, in
             // pull order, and a reply that has stopped delivering is still
             // reported below; only the genuine (no-reply) idle is unconditional
@@ -625,7 +639,7 @@ public actor AvatarEngine {
                 driven.held.removeAll()
                 driven.replyActive = false
                 publish(frame)
-                guard let fresh = output.reading() else { return }
+                guard let fresh = pollReading(output) else { return }
                 reading = fresh
                 driven.reset(for: fresh)
                 continue
@@ -638,6 +652,7 @@ public actor AvatarEngine {
                     driven.held.append(frame)
                     continue
                 }
+                heardPos.observe(fresh)
                 if fresh.generation != driven.generation {
                     driven.reset(for: fresh)
                 }
