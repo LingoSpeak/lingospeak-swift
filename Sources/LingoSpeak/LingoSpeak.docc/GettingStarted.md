@@ -14,7 +14,7 @@ Add the package to your app's `Package.swift`, or in Xcode as a package dependen
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/LingoSpeak/lingospeak-swift.git", from: "0.6.1"),
+    .package(url: "https://github.com/LingoSpeak/lingospeak-swift.git", from: "0.7.0"),
 ],
 targets: [
     .executableTarget(
@@ -131,6 +131,40 @@ struct MariaView: View {
             .aspectRatio(1, contentMode: .fit)
     }
 }
+```
+
+A reader that falls behind does not lose sound: beyond a bound of pictures kept for it, its oldest
+pictures are dropped instead and those frames arrive carrying the last kept picture repeated, with
+their own audio. ``AvatarFrame/isRepeat`` says which frames carry such a repeated picture, and
+``EngineStats/repeatedPictures`` in ``AvatarEngine/stats`` counts the repeated pictures delivery
+has made since the engine opened.
+
+`AvatarView` can report when a picture goes on screen. Pass `onShow` to be told, on the main
+actor and once for every frame shown, the frame shown and the host time in seconds
+(`CACurrentMediaTime()`, taken as the picture is assigned to the view's layer) at which it goes on
+screen. The frame's `index`, `isRepeat`, `isIdle`, `isSpeech` and `audio` are those of the picture
+on the screen; keep the closure brief, and do not keep the frame longer than you need it, because
+its picture comes from a pool of reusable buffers. See `AvatarView` in the `LingoSpeakUI`
+documentation for exactly what the two values mean:
+
+```swift
+AvatarView(engine: engine, showsFrameRate: false, onShow: { frame, hostTime in
+    // frame: the frame shown; hostTime: seconds on the host's elapsed-time clock
+})
+```
+
+An app that plays a frame's audio itself hears it only after its loudspeaker's latency, while
+the picture is already on screen. Pass `pictureDelay` — the seconds between handing a frame's
+audio to your player and hearing it, such as `AVAudioPlayerNode.outputPresentationLatency`, or
+`AVAudioSession.outputLatency` on iPhone — and `AvatarView` shows each picture that long after
+it arrives, so the lips stay with the voice. The delay may change while a call runs, when the
+loudspeaker changes; the view adopts a new value for the pictures still waiting. The default
+is 0: pictures are shown as they arrive.
+
+```swift
+player.play()
+let delay = player.outputPresentationLatency
+AvatarView(engine: engine, pictureDelay: delay)
 ```
 
 To make Maria say something, feed the engine audio. A reply starts with the first samples and ends

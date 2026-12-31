@@ -3,6 +3,30 @@
 All notable changes to the LingoSpeak Swift SDK are recorded here. This
 project follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.7.0] - 2026-12-31
+
+### Added
+
+- `AvatarFrame.isRepeat`: whether a frame carries the last kept picture repeated because its
+  reader fell behind, rather than a picture of its own.
+- `EngineStats.repeatedPictures`: the repeated pictures delivery has made since the engine
+  opened, counted where each repeat is decided.
+- `AvatarView(engine:showsFrameRate:onShow:)`: reports each picture shown, with the frame shown
+  and the host time in seconds at which it goes on screen.
+- `AvatarView`'s `pictureDelay`: shows each picture that many seconds after it arrives, for
+  an app that plays a frame's audio itself through a loudspeaker or display with latency.
+  A delay changed during a call applies to the pictures still waiting at once.
+
+### Fixed
+
+- A slow reader no longer loses sound. `frames()` now delivers every frame's
+  audio in order, however long the reader stood still; pictures are bounded
+  instead (at most 25 distinct pictures per subscriber), and frames past the
+  bound arrive carrying the last kept picture repeated, with their own audio.
+- With the next runtime, a reply's closing pictures after a stop are drawn
+  from the silence that was actually heard, and a repeated interrupt no
+  longer composes a second close from a stale one.
+
 ## [0.6.1] - 2026-12-28
 
 0.6.0 was never released separately; its changes ship in 0.6.1.

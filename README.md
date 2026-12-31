@@ -71,7 +71,7 @@ Then depend on it from your app:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/LingoSpeak/lingospeak-swift.git", from: "0.6.1"),
+    .package(url: "https://github.com/LingoSpeak/lingospeak-swift.git", from: "0.7.0"),
 ],
 targets: [
     .executableTarget(
@@ -139,6 +139,44 @@ for await frame in await engine.frames() {
 await engine.feed(samples, sampleRate: 24_000)
 await engine.flushTail()
 ```
+
+When a reader falls behind, its oldest pictures are dropped to keep its picture memory bounded
+and those frames arrive carrying the last kept picture repeated instead, with their own audio.
+A frame carrying such a repeated picture says so in `frame.isRepeat`, and
+`await engine.stats.repeatedPictures` counts how many repeated pictures delivery has made since
+the engine opened.
+
+`AvatarView` can also report when each picture goes on screen. Pass `onShow` to be told, on the
+main actor and once for every frame shown, the frame shown and the host time in seconds
+(`CACurrentMediaTime()`, taken as the picture is assigned to the view's layer) at which it goes
+on screen. The frame's `index`, `isRepeat`, `isIdle`, `isSpeech` and `audio` are those of the
+picture on the screen. Keep the closure brief, and do not keep the frame longer than you need
+it: its picture comes from a pool of reusable buffers, and a frame you keep holds its buffer
+out of reuse while the engine makes fresh buffers for the frames after it.
+
+```swift
+AvatarView(engine: engine, showsFrameRate: false, onShow: { frame, hostTime in
+    // frame: the frame shown (frame.index, frame.isRepeat, frame.isIdle, frame.isSpeech,
+    // frame.audio); hostTime: seconds on the host's elapsed-time clock, meaningful only as
+    // a difference from another host time in the same process
+})
+```
+
+An app that plays a frame's `audio` itself hears that audio only after the loudspeaker's
+latency (over 100 ms on some Bluetooth loudspeakers), while the picture is already on screen.
+`AvatarView` can wait for the sound: pass `pictureDelay`, the seconds between handing a
+frame's audio to your player and hearing it, and each picture is shown that long after it
+arrives, so the lips stay with the voice. The delay may change while a call runs, when the
+loudspeaker changes; pass the new value and the view adopts it for the pictures still waiting.
+
+```swift
+player.play()
+let delay = player.outputPresentationLatency
+AvatarView(engine: engine, pictureDelay: delay)
+```
+
+On iPhone, an app that plays to the device's output can take `AVAudioSession.outputLatency`
+instead. The default delay is 0, and then pictures are shown as they arrive.
 
 The models load after `open` returns, on the engine's own thread. Audio fed before they are
 ready is kept and drawn as soon as they are, so the first reply can wait for the load, a few
@@ -324,7 +362,7 @@ this list.
 
 ## Status
 
-Version 0.6.1, macOS and iOS. The engine is a closed-source binary, fetched by SwiftPM as a
+Version 0.7.0, macOS and iOS. The engine is a closed-source binary, fetched by SwiftPM as a
 remote binary target with a checksum, so consumers need no runtime checkout and no GitHub
 authentication for the binary; see Install. macOS has the full voice agent. iOS is avatar-only
 (device and simulator slices, no voice agent surface), and iOS support is not yet proven on a

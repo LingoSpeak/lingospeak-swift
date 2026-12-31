@@ -17,7 +17,8 @@ import VideoToolbox
 /// behind by more than the picture bound, the oldest pictures are dropped first and the frame
 /// arrives with the last kept picture again (the same buffer, no copy) and its own audio, so
 /// picture memory stays bounded while no audio is lost. Showing the repeat is showing the last
-/// picture held, which is what a slow reader's screen does anyway.
+/// picture held, which is what a slow reader's screen does anyway. ``isRepeat`` says which
+/// frames carry such a repeated picture.
 public struct AvatarFrame: @unchecked Sendable {
     /// The frame's position in the engine's output, from 0. Reply frames count from the start of
     /// their reply.
@@ -43,10 +44,13 @@ public struct AvatarFrame: @unchecked Sendable {
     /// Where this frame's audio plays on the voice agent's player, when the player paces the
     /// frames; `nil` otherwise.
     let playoutTime: PlayoutTime?
-    /// Whether ``pixelBuffer`` is a repeated last kept picture rather than this frame's own:
-    /// set only on frames `frames()` hands a subscriber that fell behind by more than the
-    /// picture bound. Internal: consumers need not tell the two apart.
-    let isRepeatedPicture: Bool
+    /// Whether ``pixelBuffer`` is the last kept picture repeated rather than this frame's own.
+    ///
+    /// Set only on frames ``AvatarEngine/frames()`` hands a subscriber that fell behind by more
+    /// than the picture bound (see the type documentation). It is not set on the pictures the
+    /// runtime draws repeated when ``EngineOptions/pictureStride`` is 2: those arrive as frames
+    /// carrying the picture the runtime drew for them.
+    public let isRepeat: Bool
 
     /// Whether this frame belongs to no reply: the avatar idling, or the closing frame of an
     /// interrupted reply.
@@ -69,7 +73,7 @@ public struct AvatarFrame: @unchecked Sendable {
     init(
         index: Int, pixelBuffer: CVPixelBuffer, audio: AVAudioPCMBuffer, audioRate: Double,
         isSpeech: Bool, endsReply: Bool, audioTime: TimeInterval?, playoutTime: PlayoutTime? = nil,
-        isRepeatedPicture: Bool = false
+        isRepeat: Bool = false
     ) {
         self.index = index
         self.pixelBuffer = pixelBuffer
@@ -79,7 +83,7 @@ public struct AvatarFrame: @unchecked Sendable {
         self.endsReply = endsReply
         self.audioTime = audioTime
         self.playoutTime = playoutTime
-        self.isRepeatedPicture = isRepeatedPicture
+        self.isRepeat = isRepeat
     }
 
     /// The same frame, with its audio placed at `sample` on a player's timeline.
@@ -88,7 +92,7 @@ public struct AvatarFrame: @unchecked Sendable {
             index: index, pixelBuffer: pixelBuffer, audio: audio, audioRate: audioRate,
             isSpeech: isSpeech, endsReply: endsReply, audioTime: audioTime,
             playoutTime: PlayoutTime(sample: sample, rate: rate),
-            isRepeatedPicture: isRepeatedPicture)
+            isRepeat: isRepeat)
     }
 
     /// The same frame with its picture dropped: `picture` (the last kept picture) stands in
@@ -98,6 +102,6 @@ public struct AvatarFrame: @unchecked Sendable {
         AvatarFrame(
             index: index, pixelBuffer: picture, audio: audio, audioRate: audioRate,
             isSpeech: isSpeech, endsReply: endsReply, audioTime: audioTime,
-            playoutTime: playoutTime, isRepeatedPicture: true)
+            playoutTime: playoutTime, isRepeat: true)
     }
 }
