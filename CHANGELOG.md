@@ -11,6 +11,7 @@ project follows [Keep a Changelog](https://keepachangelog.com/).
 
 - `EngineOptions.pictureStride` and `AvatarEngine.setPictureStride(_:)`: at 2 every second
   picture repeats the one before while the film keeps its speed, for a phone that runs hot.
+- `EngineEvent.resumed`: the sound of a stalled reply is back.
 
 ### Changed
 
@@ -18,19 +19,6 @@ project follows [Keep a Changelog](https://keepachangelog.com/).
 - The model alone moves the mouth: no speech gate, no forced closing.
 - Stop goes into the film at once: no drawn close.
 - The film keeps moving while the models load.
-
-### Known
-
-- The Maria packages that ship with this release carry the lip model used with
-  hosted calls. In Spanish and French the mouth opens a little less wide with it;
-  that is hardly seen in a call.
-
-### Added
-
-- `EngineEvent.resumed`: the sound of a stalled reply is back.
-
-### Changed
-
 - With the next runtime, a gap in a reply's sound no longer holds the last picture: the
   mouth closes and the avatar keeps moving. `stalled` still comes two seconds after the
   sound ran out.
@@ -39,6 +27,12 @@ project follows [Keep a Changelog](https://keepachangelog.com/).
   **A reply that is never ended stays frozen: your app has to end it**, with `flushTail()`
   or `interrupt()`. `stalled` is still sent after two seconds, so you can act on it.
   `VoiceAgent` ends its own replies when one fails or the agent is stopped.
+
+### Known
+
+- The Maria packages that ship with this release carry the lip model used with
+  hosted calls. In Spanish and French the mouth opens a little less wide with it;
+  that is hardly seen in a call.
 
 ## [0.5.4] - 2026-12-24
 
