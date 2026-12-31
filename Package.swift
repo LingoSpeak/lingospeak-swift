@@ -47,7 +47,7 @@ let package = Package(
         ),
         .testTarget(
             name: "LingoSpeakTests",
-            dependencies: ["LingoSpeak"]
+            dependencies: ["LingoSpeak", "LingoSpeakUI"]
         ),
     ]
 )

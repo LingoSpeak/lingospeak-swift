@@ -78,6 +78,10 @@ public actor AvatarEngine {
     private var leases = 0
     private var closePending = false
     private var finalStats: EngineStats?
+    /// Repeated pictures made for subscribers since the engine opened, counted in `publish`
+    /// where a dropped picture is replaced with the last kept one. Reported through
+    /// ``EngineStats/repeatedPictures``; the runtime reports no such figure.
+    private var repeatedPictureCount = 0
     private var loggedFailures: Set<String> = []
 
     /// Distinct pictures a subscriber's backlog keeps for a reader that falls behind: one
@@ -266,7 +270,8 @@ public actor AvatarEngine {
     /// necessarily accumulates at 40 ms a frame, about 2.6 KB a frame at 16 kHz, until the
     /// reader reads it or the stream ends. Cancelling the reading task ends the stream and
     /// frees its backlog. The streams end when the engine shuts down, after the frames already
-    /// queued have been delivered.
+    /// queued have been delivered. Every replacement of a dropped picture is counted at the
+    /// moment it is made, in ``EngineStats/repeatedPictures``.
     public func frames() -> AsyncStream<AvatarFrame> {
         guard handle != nil else {
             return AsyncStream(unfolding: { nil as AvatarFrame? })
@@ -318,8 +323,15 @@ public actor AvatarEngine {
     ///
     /// After ``shutdown()`` this is the last snapshot taken before the engine closed.
     public var stats: EngineStats {
-        guard let handle else { return finalStats ?? EngineStats() }
-        return readStats(handle) ?? finalStats ?? EngineStats()
+        var result: EngineStats
+        if let handle, let read = readStats(handle) {
+            result = read
+        } else {
+            result = finalStats ?? EngineStats()
+        }
+        // The runtime reports no repeated-picture figure: the count made in `publish` stands.
+        result.repeatedPictures = repeatedPictureCount
+        return result
     }
 
     /// Closes the engine: the pump stops, the streams end, the render thread exits, and the
@@ -425,7 +437,7 @@ public actor AvatarEngine {
         if subscriber.head < subscriber.queue.count {
             let frame = subscriber.queue[subscriber.head]
             subscriber.head += 1
-            if !frame.isRepeatedPicture {
+            if !frame.isRepeat {
                 subscriber.bufferedPictures -= 1
                 subscriber.bufferedPictureBytes -= Self.pictureBytes(frame.pixelBuffer)
                 subscriber.lastKeptPicture = frame.pixelBuffer
@@ -473,7 +485,7 @@ public actor AvatarEngine {
     /// The index of the first frame in `queue` at or after `start` still carrying its own
     /// picture (a repeated picture is not a kept one).
     private static func firstPicture(in queue: [AvatarFrame], from start: Int) -> Int? {
-        queue[start...].firstIndex(where: { !$0.isRepeatedPicture })
+        queue[start...].firstIndex(where: { !$0.isRepeat })
     }
 
     /// Each subscriber's picture backlog now and at its peak, for tests: the counts the
@@ -810,7 +822,7 @@ public actor AvatarEngine {
             }
             let appended = subscriber.queue.count
             subscriber.queue.append(frame)
-            if !frame.isRepeatedPicture {
+            if !frame.isRepeat {
                 subscriber.bufferedPictures += 1
                 subscriber.bufferedPictureBytes += Self.pictureBytes(frame.pixelBuffer)
                 if subscriber.firstPicture == nil {
@@ -827,7 +839,7 @@ public actor AvatarEngine {
                 let repeated: CVPixelBuffer
                 if let kept = subscriber.lastKeptPicture {
                     repeated = kept
-                } else if let newest = subscriber.queue.last(where: { !$0.isRepeatedPicture }) {
+                } else if let newest = subscriber.queue.last(where: { !$0.isRepeat }) {
                     repeated = newest.pixelBuffer
                     subscriber.lastKeptPicture = repeated
                 } else {
@@ -837,6 +849,7 @@ public actor AvatarEngine {
                 subscriber.bufferedPictureBytes -= Self.pictureBytes(dropped.pixelBuffer)
                 subscriber.bufferedPictures -= 1
                 subscriber.droppedPictures += 1
+                repeatedPictureCount += 1
                 subscriber.queue[oldest] = dropped.withRepeatedPicture(repeated)
                 subscriber.firstPicture = Self.firstPicture(
                     in: subscriber.queue, from: oldest + 1)

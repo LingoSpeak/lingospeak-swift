@@ -3,6 +3,17 @@
 All notable changes to the LingoSpeak Swift SDK are recorded here. This
 project follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Added
+
+- `AvatarFrame.isRepeat`: whether a frame carries the last kept picture repeated because its
+  reader fell behind, rather than a picture of its own.
+- `EngineStats.repeatedPictures`: the repeated pictures delivery has made since the engine
+  opened, counted where each repeat is decided.
+- `AvatarView(engine:showsFrameRate:onShow:)`: reports each picture shown, with the frame shown
+  and the host time in seconds at which it goes on screen.
+
 ## [0.6.2] - 2026-12-31
 
 ### Fixed

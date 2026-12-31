@@ -194,6 +194,11 @@ final class AvatarEngineTests: XCTestCase {
         let stats = await engine.stats
         await engine.shutdown()
 
+        // The wrapper's count, made where each repeat was decided, is the number of repeated
+        // pictures this only subscriber was handed: every dropped picture was delivered with
+        // its frame before the reply ended.
+        XCTAssertEqual(stats.repeatedPictures, received.filter(\.isRepeat).count)
+
         let reply = received.filter { !$0.isIdle }
         XCTAssertGreaterThan(reply.count, 25, "reply frames: \(reply.count); stats: \(stats)")
         XCTAssertTrue(reply.last?.endsReply ?? false, "the reply did not end")
@@ -205,7 +210,7 @@ final class AvatarEngineTests: XCTestCase {
         }
         // The pause itself: distinct pictures held at the bound, the oldest already dropped
         // and repeating the last kept picture (the first frame's, taken before the pause).
-        let repeated = reply.filter { $0.isRepeatedPicture }
+        let repeated = reply.filter { $0.isRepeat }
         print(
             String(
                 format:
@@ -224,6 +229,79 @@ final class AvatarEngineTests: XCTestCase {
                 "a dropped picture must repeat the last kept picture, not retain its own")
         }
         XCTAssertEqual(stats.framesSkipped, 0)
+    }
+
+    /// Two subscribers of one engine are handed the same audio buffer object for the same
+    /// frame, also where the slow subscriber's copy went out with the last kept picture
+    /// repeated and the prompt one's kept its own: delivery copies the frame value to
+    /// every subscriber, and a repeated picture replaces only the picture, never the audio.
+    func testSubscribersShareTheAudioBufferOfEachFrameIncludingRepeats() async throws {
+        let engine = try await Fixtures.openMaria(pacing: .realtime)
+        let slowFrames = await engine.frames()
+        let promptFrames = await engine.frames()
+        let (started, signalStarted) = AsyncStream<Void>.makeStream(
+            bufferingPolicy: .bufferingNewest(1))
+        let (gate, releaseGate) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let slowReader = Task { () -> [AvatarFrame] in
+            var received: [AvatarFrame] = []
+            var iterator = slowFrames.makeAsyncIterator()
+            if let first = await iterator.next() {
+                received.append(first)
+                signalStarted.yield(())
+                for await _ in gate { break }
+            }
+            while let frame = await iterator.next() {
+                received.append(frame)
+                if frame.endsReply { break }
+            }
+            return received
+        }
+        let promptReader = Task { () -> [AvatarFrame] in
+            var received: [AvatarFrame] = []
+            for await frame in promptFrames {
+                received.append(frame)
+                if frame.endsReply { break }
+            }
+            return received
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(60))
+            slowReader.cancel()
+            promptReader.cancel()
+        }
+        var startedIterator = started.makeAsyncIterator()
+        _ = await startedIterator.next()
+        let samples = try Fixtures.speechSamples(rate: 16_000)
+        await engine.feed(Array(samples.prefix(16_000 * 2)), sampleRate: 16_000)
+        await engine.flushTail()
+        let deadline = ContinuousClock.now + .seconds(60)
+        while await engine.stats.framesPulled < 40, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        releaseGate.yield(())
+        let slow = await slowReader.value
+        let prompt = await promptReader.value
+        await engine.shutdown()
+
+        let slowReply = slow.filter { !$0.isIdle }
+        let promptReply = prompt.filter { !$0.isIdle }
+        XCTAssertFalse(
+            slowReply.filter(\.isRepeat).isEmpty,
+            "the slow subscriber must have repeated pictures for this test to cover them")
+        XCTAssertEqual(slowReply.count, promptReply.count)
+        var promptByAudioTime: [Double: AvatarFrame] = [:]
+        for frame in promptReply {
+            if let audioTime = frame.audioTime {
+                promptByAudioTime[audioTime] = frame
+            }
+        }
+        for frame in slowReply {
+            let audioTime = try XCTUnwrap(frame.audioTime)
+            let other = try XCTUnwrap(promptByAudioTime[audioTime])
+            XCTAssertTrue(
+                frame.audio === other.audio,
+                "subscribers were handed different audio buffers for the frame at \(audioTime)s")
+        }
     }
 
     /// Ten seconds of arrivals while the reader stands still (real time: at least 250 reply
@@ -284,8 +362,8 @@ final class AvatarEngineTests: XCTestCase {
         await engine.shutdown()
 
         let reply = received.filter { !$0.isIdle }
-        let repeated = reply.filter { $0.isRepeatedPicture }
-        let keptPictures = reply.filter { !$0.isRepeatedPicture }
+        let repeated = reply.filter { $0.isRepeat }
+        let keptPictures = reply.filter { !$0.isRepeat }
         let bytesPerPicture = keptPictures.first.map {
             CVPixelBufferGetBytesPerRow($0.pixelBuffer) * CVPixelBufferGetHeight($0.pixelBuffer)
         } ?? 0

@@ -140,6 +140,28 @@ await engine.feed(samples, sampleRate: 24_000)
 await engine.flushTail()
 ```
 
+When a reader falls behind, its oldest pictures are dropped to keep its picture memory bounded
+and those frames arrive carrying the last kept picture repeated instead, with their own audio.
+A frame carrying such a repeated picture says so in `frame.isRepeat`, and
+`await engine.stats.repeatedPictures` counts how many repeated pictures delivery has made since
+the engine opened.
+
+`AvatarView` can also report when each picture goes on screen. Pass `onShow` to be told, on the
+main actor and once for every frame shown, the frame shown and the host time in seconds
+(`CACurrentMediaTime()`, taken as the picture is assigned to the view's layer) at which it goes
+on screen. The frame's `index`, `isRepeat`, `isIdle`, `isSpeech` and `audio` are those of the
+picture on the screen. Keep the closure brief, and do not keep the frame longer than you need
+it: its picture comes from a pool of reusable buffers, and a frame you keep holds its buffer
+out of reuse while the engine makes fresh buffers for the frames after it.
+
+```swift
+AvatarView(engine: engine, showsFrameRate: false, onShow: { frame, hostTime in
+    // frame: the frame shown (frame.index, frame.isRepeat, frame.isIdle, frame.isSpeech,
+    // frame.audio); hostTime: seconds on the host's elapsed-time clock, meaningful only as
+    // a difference from another host time in the same process
+})
+```
+
 The models load after `open` returns, on the engine's own thread. Audio fed before they are
 ready is kept and drawn as soon as they are, so the first reply can wait for the load, a few
 seconds and longer on a first launch. An app that must know when the models are ready can poll

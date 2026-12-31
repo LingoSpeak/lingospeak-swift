@@ -133,6 +133,26 @@ struct MariaView: View {
 }
 ```
 
+A reader that falls behind does not lose sound: beyond a bound of pictures kept for it, its oldest
+pictures are dropped instead and those frames arrive carrying the last kept picture repeated, with
+their own audio. ``AvatarFrame/isRepeat`` says which frames carry such a repeated picture, and
+``EngineStats/repeatedPictures`` in ``AvatarEngine/stats`` counts the repeated pictures delivery
+has made since the engine opened.
+
+`AvatarView` can report when a picture goes on screen. Pass `onShow` to be told, on the main
+actor and once for every frame shown, the frame shown and the host time in seconds
+(`CACurrentMediaTime()`, taken as the picture is assigned to the view's layer) at which it goes on
+screen. The frame's `index`, `isRepeat`, `isIdle`, `isSpeech` and `audio` are those of the picture
+on the screen; keep the closure brief, and do not keep the frame longer than you need it, because
+its picture comes from a pool of reusable buffers. See `AvatarView` in the `LingoSpeakUI`
+documentation for exactly what the two values mean:
+
+```swift
+AvatarView(engine: engine, showsFrameRate: false, onShow: { frame, hostTime in
+    // frame: the frame shown; hostTime: seconds on the host's elapsed-time clock
+})
+```
+
 To make Maria say something, feed the engine audio. A reply starts with the first samples and ends
 with ``AvatarEngine/flushTail()``:
 

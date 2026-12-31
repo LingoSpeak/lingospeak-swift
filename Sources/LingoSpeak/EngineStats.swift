@@ -2,7 +2,9 @@ import Foundation
 
 /// What an engine has done, and how long its stages take.
 ///
-/// Read it with ``AvatarEngine/stats``. The keys of its JSON are the runtime's snake_case names.
+/// Read it with ``AvatarEngine/stats``. The keys of its JSON are the runtime's snake_case names,
+/// except ``repeatedPictures``, which the runtime does not report and the Swift wrapper counts
+/// itself (see that property).
 public struct EngineStats: Sendable, Codable, Equatable {
     /// Whether the models are loaded and warmed up.
     public var ready: Bool
@@ -20,6 +22,19 @@ public struct EngineStats: Sendable, Codable, Equatable {
     public var framesSkipped: Int
     /// Frames dropped by an interrupt before they were pulled.
     public var framesDiscarded: Int
+    /// Repeated pictures made for `frames()` subscribers since the engine opened.
+    ///
+    /// Counted where delivery decides the repeat: one for each subscriber and frame whose own
+    /// picture was dropped to keep that subscriber's picture bound and replaced with the last
+    /// kept picture repeated (see ``AvatarFrame/isRepeat``), at the moment the replacement is
+    /// made. With several subscribers behind, the same engine frame counts once per subscriber,
+    /// and a frame counts even if its subscriber later stops reading before receiving it. The
+    /// runtime reports no such figure, so a stats value decoded from JSON alone carries the
+    /// decoded value, or 0 when the key is absent; ``AvatarEngine/stats`` fills in the count
+    /// made by the wrapper. Pictures the runtime draws repeated at a ``EngineOptions/pictureStride``
+    /// of 2 are not counted, and neither are pictures dropped without being handed to a
+    /// subscriber.
+    public var repeatedPictures: Int
     /// Replies whose first frame was handed out.
     public var repliesStarted: Int
     /// Seconds of audio fed.
@@ -55,6 +70,7 @@ public struct EngineStats: Sendable, Codable, Equatable {
         case idleFrames = "idle_frames"
         case framesSkipped = "frames_skipped"
         case framesDiscarded = "frames_discarded"
+        case repeatedPictures = "repeated_pictures"
         case repliesStarted = "replies_started"
         case audioSeconds = "audio_seconds"
         case firstFrameMs = "first_frame_ms"
@@ -72,6 +88,7 @@ public struct EngineStats: Sendable, Codable, Equatable {
         idleFrames = 0
         framesSkipped = 0
         framesDiscarded = 0
+        repeatedPictures = 0
         repliesStarted = 0
         audioSeconds = 0
         firstFrameMs = nil
@@ -99,6 +116,7 @@ public struct EngineStats: Sendable, Codable, Equatable {
         idleFrames = try container.decodeIfPresent(Int.self, forKey: .idleFrames) ?? 0
         framesSkipped = try container.decodeIfPresent(Int.self, forKey: .framesSkipped) ?? 0
         framesDiscarded = try container.decodeIfPresent(Int.self, forKey: .framesDiscarded) ?? 0
+        repeatedPictures = try container.decodeIfPresent(Int.self, forKey: .repeatedPictures) ?? 0
         repliesStarted = try container.decodeIfPresent(Int.self, forKey: .repliesStarted) ?? 0
         audioSeconds = try container.decodeIfPresent(Double.self, forKey: .audioSeconds) ?? 0
         firstFrameMs = try container.decodeIfPresent(Double.self, forKey: .firstFrameMs)

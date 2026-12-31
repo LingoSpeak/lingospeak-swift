@@ -100,7 +100,7 @@ final class DecodingTests: XCTestCase {
     func testEngineStats() throws {
         let json = #"""
             {"ready":true,"failed":null,"frames_queued":2,"frames_rendered":120,"frames_pulled":118,
-             "idle_frames":40,"frames_skipped":1,"frames_discarded":3,"replies_started":2,
+             "idle_frames":40,"frames_skipped":1,"frames_discarded":3,"repeated_pictures":7,"replies_started":2,
              "audio_seconds":4.4,"first_frame_ms":5.2,"load_ms":47.0,"warm_up_ms":220.5,
              "encoder":{"count":120,"p50":4.3,"p95":4.9,"p99":5.1,"mean":4.4,"max":6.0},
              "visual":{"count":120,"p50":1.2,"p95":1.3,"p99":1.4,"mean":1.2,"max":1.5},
@@ -119,6 +119,7 @@ final class DecodingTests: XCTestCase {
         XCTAssertEqual(stats.idleFrames, 40)
         XCTAssertEqual(stats.framesSkipped, 1)
         XCTAssertEqual(stats.framesDiscarded, 3)
+        XCTAssertEqual(stats.repeatedPictures, 7)
         XCTAssertEqual(stats.repliesStarted, 2)
         XCTAssertEqual(stats.audioSeconds, 4.4)
         XCTAssertEqual(stats.firstFrameMs, 5.2)
@@ -139,6 +140,14 @@ final class DecodingTests: XCTestCase {
 
         let encoded = try JSONEncoder().encode(stats)
         XCTAssertEqual(try JSONDecoder().decode(EngineStats.self, from: encoded), stats)
+    }
+
+    /// The runtime reports no repeated-picture figure yet: without the key the count is 0,
+    /// and the wrapper fills in its own count on `AvatarEngine.stats`.
+    func testEngineStatsWithoutRepeatedPicturesReadsZero() throws {
+        let stats = try Runtime.decode(EngineStats.self, from: "{}")
+        XCTAssertEqual(stats.repeatedPictures, 0)
+        XCTAssertEqual(EngineStats().repeatedPictures, 0)
     }
 
     #if os(macOS)
