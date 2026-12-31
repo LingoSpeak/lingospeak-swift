@@ -133,6 +133,10 @@ final class AvatarEngineTests: XCTestCase {
         let frames = await engine.frames()
         let events = await engine.events()
         await engine.shutdown()
+        let peakPictures = await engine.frameBufferStats().map(\.peakBufferedPictures)
+        XCTAssertTrue(
+            peakPictures.allSatisfy { $0 <= AvatarEngine.frameBufferLimit },
+            "peak buffered pictures: \(peakPictures)")
         for await _ in frames {}
         for await _ in events {}
         await engine.feed([0.1, 0.2], sampleRate: 16_000)
@@ -143,8 +147,9 @@ final class AvatarEngineTests: XCTestCase {
     }
 
     /// A realtime reader that stands still while more than 25 reply frames are handed out
-    /// receives every one of them, in order: an unbounded stream drops nothing for a slow
-    /// reader, so no slice of the reply's audio is lost.
+    /// receives every one of them, in order, with all of their audio: sound is never dropped
+    /// for a slow reader. Beyond the picture bound the oldest pictures arrive dropped
+    /// (`pixelBuffer == nil`) while the newest 25 are kept.
     func testRealtimeReaderThatStandsStillLosesNoReplyFrame() async throws {
         let engine = try await Fixtures.openMaria(pacing: .realtime)
         let frames = await engine.frames()
@@ -180,6 +185,9 @@ final class AvatarEngineTests: XCTestCase {
         while await engine.stats.framesPulled < 40, ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(10))
         }
+        let paused = await engine.frameBufferStats()
+        let pausedPeakPictures = paused.map(\.peakBufferedPictures).max() ?? 0
+        let pausedDroppedPictures = paused.map(\.droppedPictures).reduce(0, +)
         releaseGate.yield(())
         let received = await reader.value
         let stats = await engine.stats
@@ -194,6 +202,121 @@ final class AvatarEngineTests: XCTestCase {
                 audioTime, Double(offset) * 0.04, accuracy: 1e-9,
                 "reply frame \(offset) is out of order or a frame was dropped before it")
         }
+        // The pause itself: pictures held at the bound, the oldest already dropped.
+        print(
+            String(
+                format:
+                    "STANDSTILL pause: peakBufferedPictures=%d droppedPictures=%d bound=%d replyFrames=%d picturesKept=%d picturesDropped=%d",
+                pausedPeakPictures, pausedDroppedPictures, AvatarEngine.frameBufferLimit,
+                reply.count, reply.filter { $0.pixelBuffer != nil }.count,
+                reply.filter { $0.pixelBuffer == nil }.count))
+        XCTAssertLessThanOrEqual(pausedPeakPictures, AvatarEngine.frameBufferLimit)
+        XCTAssertGreaterThan(pausedDroppedPictures, 0)
+        XCTAssertGreaterThanOrEqual(
+            reply.filter { $0.pixelBuffer != nil }.count, AvatarEngine.frameBufferLimit,
+            "the newest pictures must be kept")
+        XCTAssertTrue(
+            reply.contains { $0.pixelBuffer == nil }, "the oldest pictures must be dropped")
+        XCTAssertEqual(stats.framesSkipped, 0)
+    }
+
+    /// Ten seconds of arrivals while the reader stands still (real time: at least 250 reply
+    /// frames are handed out before it reads again, so this test takes about ten seconds).
+    /// After the pause it receives all of the reply's audio in order, while the pictures
+    /// retained during the pause never exceed the bound: the peak counts come from the
+    /// subscriber backlog itself (`frameBufferStats()`), not from the delivered frames.
+    func testReaderStandingStillTenSecondsLosesNoAudioAndBoundsPictures() async throws {
+        let engine = try await Fixtures.openMaria(pacing: .realtime)
+        let frames = await engine.frames()
+        let (started, signalStarted) = AsyncStream<Void>.makeStream(
+            bufferingPolicy: .bufferingNewest(1))
+        let (gate, releaseGate) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let reader = Task { () -> [AvatarFrame] in
+            var received: [AvatarFrame] = []
+            var iterator = frames.makeAsyncIterator()
+            if let first = await iterator.next() {
+                received.append(first)
+                signalStarted.yield(())
+                for await _ in gate { break }
+            }
+            while let frame = await iterator.next() {
+                received.append(frame)
+                if frame.endsReply { break }
+            }
+            return received
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(60))
+            reader.cancel()
+        }
+        var startedIterator = started.makeAsyncIterator()
+        _ = await startedIterator.next()
+        let samples = try Fixtures.speechSamples(rate: 16_000)
+        let fed = Array((0..<5).flatMap { _ in samples }.prefix(16_000 * 10))
+        XCTAssertEqual(fed.count, 16_000 * 10)
+        await engine.feed(fed, sampleRate: 16_000)
+        await engine.flushTail()
+        // The reader does not read until well over 250 reply frames (10 s at 25 fps) have
+        // been handed out to it, by the engine's own count, rather than by a fixed sleep.
+        let deadline = ContinuousClock.now + .seconds(60)
+        while await engine.stats.framesPulled < 250, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        let pulledAtRelease = await engine.stats.framesPulled
+        XCTAssertGreaterThanOrEqual(pulledAtRelease, 250)
+        let paused = await engine.frameBufferStats()
+        let peakPictures = paused.map(\.peakBufferedPictures).max() ?? 0
+        let peakPictureBytes = paused.map(\.peakBufferedPictureBytes).max() ?? 0
+        let bufferedFrames = paused.map(\.bufferedFrames).reduce(0, +)
+        let bufferedPictures = paused.map(\.bufferedPictures).reduce(0, +)
+        let droppedPictures = paused.map(\.droppedPictures).reduce(0, +)
+        releaseGate.yield(())
+        let received = await reader.value
+        let stats = await engine.stats
+        await engine.shutdown()
+
+        let reply = received.filter { !$0.isIdle }
+        let keptPictures = reply.compactMap(\.pixelBuffer)
+        let bytesPerPicture = keptPictures.first.map {
+            CVPixelBufferGetBytesPerRow($0) * CVPixelBufferGetHeight($0)
+        } ?? 0
+        print(
+            String(
+                format:
+                    "PAUSE10S arrivedPaused: bufferedFrames=%d bufferedPictures=%d peakPictures=%d peakPictureBytes=%d bytesPerPicture=%d boundPictures=%d boundBytes=%d droppedPictures=%d; delivered: replyFrames=%d picturesKept=%d picturesDropped=%d",
+                bufferedFrames, bufferedPictures, peakPictures, peakPictureBytes,
+                bytesPerPicture, AvatarEngine.frameBufferLimit,
+                AvatarEngine.frameBufferLimit * bytesPerPicture, droppedPictures,
+                reply.count, keptPictures.count,
+                reply.filter { $0.pixelBuffer == nil }.count))
+        XCTAssertGreaterThanOrEqual(reply.count, 250, "reply frames: \(reply.count); stats: \(stats)")
+        XCTAssertTrue(reply.last?.endsReply ?? false, "the reply did not end")
+        // Every frame's audio, in order: contiguous from 0, none dropped in the pause.
+        for (offset, frame) in reply.enumerated() {
+            let audioTime = try XCTUnwrap(frame.audioTime)
+            XCTAssertEqual(
+                audioTime, Double(offset) * 0.04, accuracy: 1e-9,
+                "reply frame \(offset) is out of order or a frame was dropped before it")
+        }
+        let carried = reply.flatMap { Fixtures.samples(of: $0.audio) }
+        let compared = min(carried.count, fed.count)
+        XCTAssertEqual(compared, fed.count, "the reply's audio ends before the fed audio does")
+        var largest: Float = 0
+        for index in 0..<compared {
+            largest = max(largest, abs(carried[index] - fed[index]))
+        }
+        XCTAssertLessThan(largest, 1e-4, "the frames' audio differs from the audio fed")
+        // The bound, as measured in the backlog during the pause.
+        XCTAssertLessThanOrEqual(peakPictures, AvatarEngine.frameBufferLimit)
+        XCTAssertLessThanOrEqual(bufferedPictures, AvatarEngine.frameBufferLimit)
+        if bytesPerPicture > 0 {
+            XCTAssertLessThanOrEqual(
+                peakPictureBytes, AvatarEngine.frameBufferLimit * bytesPerPicture)
+        }
+        XCTAssertGreaterThan(droppedPictures, 0)
+        XCTAssertGreaterThanOrEqual(keptPictures.count, AvatarEngine.frameBufferLimit)
+        XCTAssertTrue(
+            reply.contains { $0.pixelBuffer == nil }, "the oldest pictures must be dropped")
         XCTAssertEqual(stats.framesSkipped, 0)
     }
 
@@ -223,11 +346,20 @@ final class AvatarEngineTests: XCTestCase {
             XCTAssertEqual(Int(frame.audio.frameLength), samplesPerFrame)
             XCTAssertEqual(frame.width, engine.package.width)
             XCTAssertEqual(frame.height, engine.package.height)
-            XCTAssertEqual(CVPixelBufferGetPixelFormatType(frame.pixelBuffer), kCVPixelFormatType_32BGRA)
-            XCTAssertNotNil(CVPixelBufferGetIOSurface(frame.pixelBuffer))
+        }
+        // Pictures a frame keeps are whole: the right format, backed, at package size. (A
+        // frame whose picture was dropped for a burst this reader had not taken yet keeps
+        // its audio and its size, above, and has no picture to check here.)
+        let pictured = reply.filter { $0.pixelBuffer != nil }
+        XCTAssertGreaterThanOrEqual(
+            pictured.count, AvatarEngine.frameBufferLimit, "kept pictures: \(pictured.count)")
+        for frame in pictured {
+            let picture = try XCTUnwrap(frame.pixelBuffer)
+            XCTAssertEqual(CVPixelBufferGetPixelFormatType(picture), kCVPixelFormatType_32BGRA)
+            XCTAssertNotNil(CVPixelBufferGetIOSurface(picture))
         }
         XCTAssertTrue(reply.contains { $0.isSpeech }, "the mouth never moved for speech")
-        XCTAssertNotNil(reply.first?.image)
+        XCTAssertNotNil(pictured.first?.image)
 
         // The frames carry the audio that was fed, in order: frame k holds samples
         // [k * samplesPerFrame, (k + 1) * samplesPerFrame).
