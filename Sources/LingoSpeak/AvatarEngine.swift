@@ -69,7 +69,7 @@ public actor AvatarEngine {
     /// handle keeps it from being closed.
     private var handle: OpaquePointer? { closePending ? nil : owned?.pointer }
     private let copier = FrameCopier()
-    private var frameSubscribers: [UUID: AsyncStream<AvatarFrame>.Continuation] = [:]
+    private var frameSubscribers: [UUID: FrameSubscriber] = [:]
     private var eventSubscribers: [UUID: AsyncStream<EngineEvent>.Continuation] = [:]
     private var pump: Task<Void, Never>?
     private var playout = Playout()
@@ -80,8 +80,39 @@ public actor AvatarEngine {
     private var finalStats: EngineStats?
     private var loggedFailures: Set<String> = []
 
-    /// Frames a stream keeps for a subscriber that falls behind, in real time: one second.
+    /// Distinct pictures a subscriber's backlog keeps for a reader that falls behind: one
+    /// second at 25 fps. Beyond this many, the oldest frames arrive carrying the last kept
+    /// picture repeated, their audio intact. See ``frames()``.
     static let frameBufferLimit = 25
+
+    /// One `frames()` subscriber's backlog: the frames handed out faster than its reader took
+    /// them, the reader's suspended pull (there is one only while the backlog is empty), and
+    /// the picture counts the bound is kept and measured by.
+    struct FrameSubscriber: @unchecked Sendable {
+        var queue: [AvatarFrame] = []
+        /// Index of the oldest undelivered frame in `queue`; the consumed prefix is dropped
+        /// in batches, so delivering from a long backlog stays flat instead of shifting
+        /// the whole queue per frame.
+        var head = 0
+        /// Absolute index in `queue` of the oldest undelivered frame still carrying its own
+        /// picture, or `nil` when there is none: where the next picture drop starts, kept
+        /// current as frames are delivered and dropped so a long pause costs no rescans.
+        var firstPicture: Int?
+        /// The last picture this subscriber was handed with a frame of its own, repeated on
+        /// frames whose own picture is dropped. Kept across an empty backlog.
+        var lastKeptPicture: CVPixelBuffer?
+        var waiters: [CheckedContinuation<AvatarFrame?, Never>] = []
+        var finished = false
+        var bufferedPictures = 0
+        var bufferedPictureBytes = 0
+        var peakBufferedPictures = 0
+        var peakBufferedPictureBytes = 0
+        var droppedPictures = 0
+
+        /// Frames handed out but not yet delivered to the reader.
+        var backlogCount: Int { queue.count - head }
+    }
+
     /// With a player as the clock: the least time between scheduling audio and the player
     /// reaching it, which covers the device's render-ahead and the pump's own delays.
     static let leadSeconds = 0.06
@@ -111,7 +142,9 @@ public actor AvatarEngine {
 
     deinit {
         pump?.cancel()
-        for continuation in frameSubscribers.values { continuation.finish() }
+        for subscriber in frameSubscribers.values {
+            for waiter in subscriber.waiters { waiter.resume(returning: nil) }
+        }
         for continuation in eventSubscribers.values { continuation.finish() }
         if let owned {
             // Closing joins the render thread and ends the metering session, so it is not done on
@@ -218,25 +251,46 @@ public actor AvatarEngine {
     ///
     /// Every call makes its own subscriber, and every subscriber gets every frame, so a view and an
     /// audio player can each have one. The pump runs while any stream is alive; end a stream by
-    /// cancelling the task that reads it. In real time a stream keeps up to 25 frames for a reader
-    /// that falls behind and then drops the oldest; an unpaced stream keeps them all. The streams
-    /// end when the engine shuts down.
+    /// cancelling the task that reads it, or by dropping the stream once reading stops.
+    ///
+    /// Audio is never dropped for a slow reader, in either pacing: every frame the pump hands out
+    /// is delivered, with its 40 ms of audio, in order, however long the reader stood still, so no
+    /// part of a reply is lost. Pictures are bounded instead of the frames that carry them: a
+    /// subscriber's backlog keeps at most ``frameBufferLimit`` distinct pictures (25 frames, one
+    /// second at 25 fps), and when a reader is further behind than that, the oldest pictures are
+    /// dropped first and those frames arrive carrying the last kept picture repeated instead
+    /// (the same buffer, no copy), with their own audio: the last picture shown simply holds
+    /// until a kept picture arrives. Picture memory per subscriber therefore stays at most 25
+    /// distinct pictures, about 25 MB at 512 by 512 BGRA (each picture is `width` by `height`
+    /// by 4 bytes; a repeated picture retains nothing new), while the unread audio itself
+    /// necessarily accumulates at 40 ms a frame, about 2.6 KB a frame at 16 kHz, until the
+    /// reader reads it or the stream ends. Cancelling the reading task ends the stream and
+    /// frees its backlog. The streams end when the engine shuts down, after the frames already
+    /// queued have been delivered.
     public func frames() -> AsyncStream<AvatarFrame> {
-        let policy: AsyncStream<AvatarFrame>.Continuation.BufferingPolicy =
-            options.pacing == .unpaced ? .unbounded : .bufferingNewest(Self.frameBufferLimit)
-        let (stream, continuation) = AsyncStream.makeStream(
-            of: AvatarFrame.self, bufferingPolicy: policy)
         guard handle != nil else {
-            continuation.finish()
-            return stream
+            return AsyncStream(unfolding: { nil as AvatarFrame? })
         }
         let id = UUID()
-        continuation.onTermination = { [weak self] _ in
+        frameSubscribers[id] = FrameSubscriber()
+        startPump()
+        // The token lives as long as the stream does: dropping the stream (or cancelling the
+        // task that reads it to the end) drops the token, and its deinit ends the backlog.
+        let token = FrameSubscriberToken { [weak self] in
             Task { await self?.removeFrameSubscriber(id) }
         }
-        frameSubscribers[id] = continuation
-        startPump()
-        return stream
+        // Demand-driven: the next frame is pulled only when the reader asks for it, so a reader
+        // that stands still leaves its backlog in the subscriber above, where the picture bound
+        // is kept, instead of in a stream buffer no bound could reach into.
+        return AsyncStream(unfolding: { [weak self] in
+            _ = token
+            guard let self else { return nil }
+            return await withTaskCancellationHandler {
+                await self.nextFrame(id)
+            } onCancel: {
+                Task { await self.cancelFrameWaiter(id) }
+            }
+        })
     }
 
     /// A new stream of the engine's events: replies starting and ending, metering refusals,
@@ -278,9 +332,8 @@ public actor AvatarEngine {
         pump = nil
         drainEvents(handle)
         finalStats = readStats(handle)
-        for continuation in frameSubscribers.values { continuation.finish() }
+        finishFrameSubscribers()
         for continuation in eventSubscribers.values { continuation.finish() }
-        frameSubscribers.removeAll()
         eventSubscribers.removeAll()
         output = nil
         driven = DrivenPlayout()
@@ -344,8 +397,97 @@ public actor AvatarEngine {
 
     // MARK: - The pump
 
+    /// Ends a subscriber whose stream was dropped: its backlog is freed at once.
     private func removeFrameSubscriber(_ id: UUID) {
-        frameSubscribers[id] = nil
+        guard let subscriber = frameSubscribers.removeValue(forKey: id) else { return }
+        for waiter in subscriber.waiters { waiter.resume(returning: nil) }
+    }
+
+    /// Marks every subscriber finished (engine shutdown): suspended pulls end, and queued
+    /// frames are still delivered before the stream ends. Subscribers stay in the table so
+    /// a late pull can drain them; dropping the stream removes them.
+    private func finishFrameSubscribers() {
+        for id in Array(frameSubscribers.keys) {
+            guard var subscriber = frameSubscribers[id] else { continue }
+            subscriber.finished = true
+            let waiters = subscriber.waiters
+            subscriber.waiters = []
+            frameSubscribers[id] = subscriber
+            for waiter in waiters { waiter.resume(returning: nil) }
+        }
+    }
+
+    /// The reader's pull: the oldest queued frame, or a suspension until the pump hands one
+    /// out, when the backlog is empty. `nil` ends the stream: the subscriber is gone or
+    /// finished and drained, or the reading task was cancelled (`cancelFrameWaiter`).
+    private func nextFrame(_ id: UUID) async -> AvatarFrame? {
+        guard var subscriber = frameSubscribers[id] else { return nil }
+        if subscriber.head < subscriber.queue.count {
+            let frame = subscriber.queue[subscriber.head]
+            subscriber.head += 1
+            if !frame.isRepeatedPicture {
+                subscriber.bufferedPictures -= 1
+                subscriber.bufferedPictureBytes -= Self.pictureBytes(frame.pixelBuffer)
+                subscriber.lastKeptPicture = frame.pixelBuffer
+                if subscriber.firstPicture == subscriber.head - 1 {
+                    subscriber.firstPicture = Self.firstPicture(
+                        in: subscriber.queue, from: subscriber.head)
+                }
+            }
+            if subscriber.head == subscriber.queue.count {
+                subscriber.queue.removeAll(keepingCapacity: true)
+                subscriber.head = 0
+                subscriber.firstPicture = nil
+            } else if subscriber.head >= 1024 {
+                subscriber.queue.removeFirst(subscriber.head)
+                subscriber.firstPicture = subscriber.firstPicture.map { $0 - subscriber.head }
+                subscriber.head = 0
+            }
+            frameSubscribers[id] = subscriber
+            return frame
+        }
+        guard !subscriber.finished else { return nil }
+        return await withCheckedContinuation {
+            (continuation: CheckedContinuation<AvatarFrame?, Never>) in
+            var waiting = frameSubscribers[id] ?? FrameSubscriber()
+            waiting.waiters.append(continuation)
+            frameSubscribers[id] = waiting
+        }
+    }
+
+    /// A cancelled reader pull: ends its stream, so nothing more accumulates for it.
+    private func cancelFrameWaiter(_ id: UUID) {
+        guard var subscriber = frameSubscribers[id], !subscriber.finished else { return }
+        subscriber.finished = true
+        let waiters = subscriber.waiters
+        subscriber.waiters = []
+        frameSubscribers[id] = subscriber
+        for waiter in waiters { waiter.resume(returning: nil) }
+    }
+
+    /// The byte size of a picture buffer: its rows times its height.
+    private static func pictureBytes(_ picture: CVPixelBuffer) -> Int {
+        CVPixelBufferGetBytesPerRow(picture) * CVPixelBufferGetHeight(picture)
+    }
+
+    /// The index of the first frame in `queue` at or after `start` still carrying its own
+    /// picture (a repeated picture is not a kept one).
+    private static func firstPicture(in queue: [AvatarFrame], from start: Int) -> Int? {
+        queue[start...].firstIndex(where: { !$0.isRepeatedPicture })
+    }
+
+    /// Each subscriber's picture backlog now and at its peak, for tests: the counts the
+    /// ``frameBufferLimit`` bound is kept by, measured where the backlog is held.
+    func frameBufferStats() -> [FrameBufferStats] {
+        frameSubscribers.values.map {
+            FrameBufferStats(
+                bufferedFrames: $0.backlogCount,
+                bufferedPictures: $0.bufferedPictures,
+                bufferedPictureBytes: $0.bufferedPictureBytes,
+                peakBufferedPictures: $0.peakBufferedPictures,
+                peakBufferedPictureBytes: $0.peakBufferedPictureBytes,
+                droppedPictures: $0.droppedPictures)
+        }
     }
 
     private func removeEventSubscriber(_ id: UUID) {
@@ -375,7 +517,7 @@ public actor AvatarEngine {
 
     /// One tick: hands out the frames that are due and the events. Returns the time until the
     /// next tick, or `nil` when the pump should stop because the engine is closed or nobody listens.
-    private func pumpStep() -> Duration? {
+    private func pumpStep() async -> Duration? {
         let listening = !(frameSubscribers.isEmpty && eventSubscribers.isEmpty)
         guard let handle, listening || output != nil else {
             pump = nil
@@ -394,7 +536,7 @@ public actor AvatarEngine {
                 realtimeStep(handle, now: now)
                 interval = .milliseconds(40)
             case .unpaced:
-                unpacedStep(handle, now: now)
+                await unpacedStep(handle, now: now)
                 interval = .milliseconds(5)
             }
         }
@@ -577,11 +719,16 @@ public actor AvatarEngine {
         }
     }
 
-    private func unpacedStep(_ handle: OpaquePointer, now: ContinuousClock.Instant) {
+    private func unpacedStep(_ handle: OpaquePointer, now: ContinuousClock.Instant) async {
         var handedOut = 0
         while handedOut < 64, case .frame(let frame) = pull(handle, played: playout.played) {
             playout.shown(frame, at: now)
-            publish(frame)
+            // A pull was waiting: let its reader take this frame and ask for the next one
+            // before handing out more, so a burst does not look like a reader a second
+            // behind and lose pictures it is about to show.
+            if publish(frame) {
+                await Task.yield()
+            }
             handedOut += 1
         }
         let idleDue = playout.lastIdle.map { now - $0 >= .milliseconds(40) } ?? true
@@ -638,12 +785,69 @@ public actor AvatarEngine {
         }
     }
 
-    private func publish(_ frame: AvatarFrame) {
-        for (id, continuation) in frameSubscribers {
-            if case .terminated = continuation.yield(frame) {
-                frameSubscribers[id] = nil
+    /// Hands a frame to every subscriber: straight to a waiting pull when there is one,
+    /// otherwise onto the subscriber's backlog, its picture dropped (oldest first, the
+    /// last kept picture repeated in its place) once the backlog holds more than
+    /// ``frameBufferLimit`` distinct pictures. Returns whether a pull was waiting.
+    /// Audio is never dropped here: a queued frame keeps its audio whole.
+    @discardableResult
+    private func publish(_ frame: AvatarFrame) -> Bool {
+        var servedWaiter = false
+        for id in Array(frameSubscribers.keys) {
+            guard var subscriber = frameSubscribers[id], !subscriber.finished else { continue }
+            if !subscriber.waiters.isEmpty {
+                let waiter = subscriber.waiters.removeFirst()
+                subscriber.lastKeptPicture = frame.pixelBuffer
+                frameSubscribers[id] = subscriber
+                waiter.resume(returning: frame)
+                servedWaiter = true
+                continue
             }
+            if subscriber.head == subscriber.queue.count, !subscriber.queue.isEmpty {
+                subscriber.queue.removeAll(keepingCapacity: true)
+                subscriber.head = 0
+                subscriber.firstPicture = nil
+            }
+            let appended = subscriber.queue.count
+            subscriber.queue.append(frame)
+            if !frame.isRepeatedPicture {
+                subscriber.bufferedPictures += 1
+                subscriber.bufferedPictureBytes += Self.pictureBytes(frame.pixelBuffer)
+                if subscriber.firstPicture == nil {
+                    subscriber.firstPicture = appended
+                }
+            }
+            while subscriber.bufferedPictures > Self.frameBufferLimit,
+                let oldest = subscriber.firstPicture
+            {
+                // The last kept picture stands in for the dropped one: the newest kept
+                // picture in the backlog until this subscriber has been handed one of
+                // its own, frozen then so every frame dropped in the same pause repeats
+                // the one picture. A repeat retains no new buffer and counts nothing.
+                let repeated: CVPixelBuffer
+                if let kept = subscriber.lastKeptPicture {
+                    repeated = kept
+                } else if let newest = subscriber.queue.last(where: { !$0.isRepeatedPicture }) {
+                    repeated = newest.pixelBuffer
+                    subscriber.lastKeptPicture = repeated
+                } else {
+                    break
+                }
+                let dropped = subscriber.queue[oldest]
+                subscriber.bufferedPictureBytes -= Self.pictureBytes(dropped.pixelBuffer)
+                subscriber.bufferedPictures -= 1
+                subscriber.droppedPictures += 1
+                subscriber.queue[oldest] = dropped.withRepeatedPicture(repeated)
+                subscriber.firstPicture = Self.firstPicture(
+                    in: subscriber.queue, from: oldest + 1)
+            }
+            subscriber.peakBufferedPictures = max(
+                subscriber.peakBufferedPictures, subscriber.bufferedPictures)
+            subscriber.peakBufferedPictureBytes = max(
+                subscriber.peakBufferedPictureBytes, subscriber.bufferedPictureBytes)
+            frameSubscribers[id] = subscriber
         }
+        return servedWaiter
     }
 
     private func drainEvents(_ handle: OpaquePointer) {
@@ -689,6 +893,32 @@ public actor AvatarEngine {
         let key = "\(call): \(error)"
         guard loggedFailures.insert(key).inserted else { return }
         Log.engine.error("\(call, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+    }
+}
+
+/// One subscriber's picture backlog, as measured in ``AvatarEngine/frameBufferStats()``:
+/// frames and pictures held now, their peaks since the subscriber arrived, and how many
+/// pictures were dropped to keep the bound.
+struct FrameBufferStats: Equatable {
+    var bufferedFrames: Int
+    var bufferedPictures: Int
+    var bufferedPictureBytes: Int
+    var peakBufferedPictures: Int
+    var peakBufferedPictureBytes: Int
+    var droppedPictures: Int
+}
+
+/// Lives as long as a `frames()` stream does: the stream's pull closure retains it, and
+/// dropping the stream drops it, so its deinit ends the subscriber's backlog.
+private final class FrameSubscriberToken: @unchecked Sendable {
+    private let onDrop: @Sendable () -> Void
+
+    init(onDrop: @escaping @Sendable () -> Void) {
+        self.onDrop = onDrop
+    }
+
+    deinit {
+        onDrop()
     }
 }
 
