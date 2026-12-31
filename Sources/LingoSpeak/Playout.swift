@@ -15,6 +15,31 @@ struct PlayoutReading: Sendable, Equatable {
     var generation: Int
 }
 
+/// The heard position across timeline resets: how much played sound the listener has
+/// heard while a player paces the frames, in seconds. Each timeline generation keeps
+/// its own heard time; a new generation starts from what the last one reached.
+struct HeardPosition {
+    private var baseSeconds = 0.0
+    private var generation = -1
+    private var currentSeconds = 0.0
+
+    /// Folds one player reading in: a new generation banks the seconds reached on the
+    /// last one, and within a generation the heard time never goes backwards.
+    mutating func observe(_ reading: PlayoutReading) {
+        if reading.generation != generation {
+            baseSeconds += currentSeconds
+            generation = reading.generation
+            currentSeconds = 0
+        }
+        if reading.rate > 0 {
+            currentSeconds = max(currentSeconds, reading.heard / reading.rate)
+        }
+    }
+
+    /// The seconds heard in all, across every generation observed.
+    var seconds: Double { baseSeconds + currentSeconds }
+}
+
 /// A player whose timeline paces an engine's frames: the engine schedules each frame's audio on
 /// it at an exact player time, and shows the frame's picture when the player is heard reaching
 /// that time.
