@@ -133,15 +133,68 @@ final class AvatarEngineTests: XCTestCase {
         let frames = await engine.frames()
         let events = await engine.events()
         await engine.shutdown()
-        var frameCount = 0
-        for await _ in frames { frameCount += 1 }
+        for await _ in frames {}
         for await _ in events {}
-        XCTAssertLessThanOrEqual(frameCount, AvatarEngine.frameBufferLimit)
         await engine.feed([0.1, 0.2], sampleRate: 16_000)
         let stats = await engine.stats
         XCTAssertEqual(stats.framesRendered, 0)
         let late = await engine.frames()
         for await _ in late { XCTFail("a closed engine handed out a frame") }
+    }
+
+    /// A realtime reader that stands still while more than 25 reply frames are handed out
+    /// receives every one of them, in order: an unbounded stream drops nothing for a slow
+    /// reader, so no slice of the reply's audio is lost.
+    func testRealtimeReaderThatStandsStillLosesNoReplyFrame() async throws {
+        let engine = try await Fixtures.openMaria(pacing: .realtime)
+        let frames = await engine.frames()
+        let (started, signalStarted) = AsyncStream<Void>.makeStream(
+            bufferingPolicy: .bufferingNewest(1))
+        let (gate, releaseGate) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let reader = Task { () -> [AvatarFrame] in
+            var received: [AvatarFrame] = []
+            var iterator = frames.makeAsyncIterator()
+            if let first = await iterator.next() {
+                received.append(first)
+                signalStarted.yield(())
+                for await _ in gate { break }
+            }
+            while let frame = await iterator.next() {
+                received.append(frame)
+                if frame.endsReply { break }
+            }
+            return received
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(60))
+            reader.cancel()
+        }
+        var startedIterator = started.makeAsyncIterator()
+        _ = await startedIterator.next()
+        let samples = try Fixtures.speechSamples(rate: 16_000)
+        await engine.feed(Array(samples.prefix(16_000 * 2)), sampleRate: 16_000)
+        await engine.flushTail()
+        // Wait until well over 25 reply frames have been handed out to the standing-still
+        // reader, by the engine's own count, rather than by a fixed sleep.
+        let deadline = ContinuousClock.now + .seconds(60)
+        while await engine.stats.framesPulled < 40, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        releaseGate.yield(())
+        let received = await reader.value
+        let stats = await engine.stats
+        await engine.shutdown()
+
+        let reply = received.filter { !$0.isIdle }
+        XCTAssertGreaterThan(reply.count, 25, "reply frames: \(reply.count); stats: \(stats)")
+        XCTAssertTrue(reply.last?.endsReply ?? false, "the reply did not end")
+        for (offset, frame) in reply.enumerated() {
+            let audioTime = try XCTUnwrap(frame.audioTime)
+            XCTAssertEqual(
+                audioTime, Double(offset) * 0.04, accuracy: 1e-9,
+                "reply frame \(offset) is out of order or a frame was dropped before it")
+        }
+        XCTAssertEqual(stats.framesSkipped, 0)
     }
 
     private func checkReplyFrames(rate: Double, samplesPerFrame: Int) async throws {

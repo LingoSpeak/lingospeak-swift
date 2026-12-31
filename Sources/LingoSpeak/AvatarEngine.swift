@@ -80,8 +80,6 @@ public actor AvatarEngine {
     private var finalStats: EngineStats?
     private var loggedFailures: Set<String> = []
 
-    /// Frames a stream keeps for a subscriber that falls behind, in real time: one second.
-    static let frameBufferLimit = 25
     /// With a player as the clock: the least time between scheduling audio and the player
     /// reaching it, which covers the device's render-ahead and the pump's own delays.
     static let leadSeconds = 0.06
@@ -218,14 +216,15 @@ public actor AvatarEngine {
     ///
     /// Every call makes its own subscriber, and every subscriber gets every frame, so a view and an
     /// audio player can each have one. The pump runs while any stream is alive; end a stream by
-    /// cancelling the task that reads it. In real time a stream keeps up to 25 frames for a reader
-    /// that falls behind and then drops the oldest; an unpaced stream keeps them all. The streams
-    /// end when the engine shuts down.
+    /// cancelling the task that reads it. A stream keeps every frame for a reader that falls
+    /// behind, in either pacing: no frame is dropped for a slow reader, so no part of a reply's
+    /// audio is lost and picture and sound stay aligned. A reader that never reads and never
+    /// cancels therefore accumulates frames at 25 a second for as long as its stream is alive;
+    /// cancelling its task ends the stream and frees them. The streams end when the engine
+    /// shuts down.
     public func frames() -> AsyncStream<AvatarFrame> {
-        let policy: AsyncStream<AvatarFrame>.Continuation.BufferingPolicy =
-            options.pacing == .unpaced ? .unbounded : .bufferingNewest(Self.frameBufferLimit)
         let (stream, continuation) = AsyncStream.makeStream(
-            of: AvatarFrame.self, bufferingPolicy: policy)
+            of: AvatarFrame.self, bufferingPolicy: .unbounded)
         guard handle != nil else {
             continuation.finish()
             return stream
