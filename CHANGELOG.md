@@ -3,6 +3,10 @@
 All notable changes to the LingoSpeak Swift SDK are recorded here. This
 project follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.7.1] - 2026-12-31
+
+The engine now reports how much of the played sound the listener has heard, carried across every timeline reset. This release changes only the Swift wrapper; the binary is unchanged from the previous release.
+
 ## [0.7.0] - 2026-12-31
 
 ### Added

@@ -71,7 +71,7 @@ Then depend on it from your app:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/LingoSpeak/lingospeak-swift.git", from: "0.7.0"),
+    .package(url: "https://github.com/LingoSpeak/lingospeak-swift.git", from: "0.7.1"),
 ],
 targets: [
     .executableTarget(
@@ -362,7 +362,7 @@ this list.
 
 ## Status
 
-Version 0.7.0, macOS and iOS. The engine is a closed-source binary, fetched by SwiftPM as a
+Version 0.7.1, macOS and iOS. The engine is a closed-source binary, fetched by SwiftPM as a
 remote binary target with a checksum, so consumers need no runtime checkout and no GitHub
 authentication for the binary; see Install. macOS has the full voice agent. iOS is avatar-only
 (device and simulator slices, no voice agent surface), and iOS support is not yet proven on a
