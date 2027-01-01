@@ -121,7 +121,7 @@ final class NarrationTests: XCTestCase {
             try gate.run(flag) { try speech.run(flag: flag) }
         }
         for _ in 0..<5000 where !speech.entered {
-            Thread.sleep(forTimeInterval: 0.001)
+            try? await Task.sleep(for: .milliseconds(1))
         }
         XCTAssertTrue(speech.entered)
         flag.set()
@@ -146,7 +146,7 @@ final class NarrationTests: XCTestCase {
             try gate.run(flag) { try speech.run(flag: flag) }
         }
         for _ in 0..<5000 where !speech.entered {
-            Thread.sleep(forTimeInterval: 0.001)
+            try? await Task.sleep(for: .milliseconds(1))
         }
         XCTAssertTrue(speech.entered)
         gate.closeNow()

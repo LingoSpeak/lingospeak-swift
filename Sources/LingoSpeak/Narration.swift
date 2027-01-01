@@ -214,7 +214,7 @@ public actor Narration {
         guard !closed else { return }
         closed = true
         let gate = self.gate
-        await Runtime.runBlocking { gate.closeNow() }
+        _ = try? await Runtime.runBlocking { gate.closeNow() }
     }
 
     /// A range counted in Unicode scalars (the runtime's counting) as a range
