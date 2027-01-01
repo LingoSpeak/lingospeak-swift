@@ -341,27 +341,33 @@ final class OfflineRenderTests: XCTestCase {
         XCTAssertEqual(stats.framesPulled, 5)
     }
 
-    /// With no picture for 30 seconds the waiting call throws, and the render stays stopped:
+    /// With no picture for ten minutes the waiting call throws, and the render stays stopped:
     /// the fake clock jumps past the limit on the first wait, so the error comes from the limit
     /// and not from how fast pictures happen to be drawn.
-    func testNoPictureForThirtySecondsThrows() async throws {
-        let clock = FakeClock(step: .seconds(31))
+    func testNoPictureForTenMinutesThrows() async throws {
+        let clock = FakeClock(step: OfflineRender.noPictureLimit + .seconds(1))
         let render = try await openRender(
             sound([.tone(samples: 48_000), .silence(samples: 48_000)]), clock: clock)
 
         do {
             _ = try await render.next()
-            XCTFail("a picture came where the 30-second limit should have thrown")
+            XCTFail("a picture came where the ten-minute limit should have thrown")
         } catch LingoSpeakError.internalFailure(let message) {
-            XCTAssertTrue(message.contains("no picture for 30 seconds"), message)
+            XCTAssertTrue(
+                message.contains(
+                    "no picture for \(OfflineRender.noPictureLimit.components.seconds) seconds"),
+                message)
         }
-        XCTAssertGreaterThanOrEqual(clock.now(), .seconds(30))
+        XCTAssertGreaterThanOrEqual(clock.now(), OfflineRender.noPictureLimit)
 
         do {
             _ = try await render.next()
             XCTFail("a stopped render handed out a picture")
         } catch LingoSpeakError.internalFailure(let message) {
-            XCTAssertTrue(message.contains("no picture for 30 seconds"), message)
+            XCTAssertTrue(
+                message.contains(
+                    "no picture for \(OfflineRender.noPictureLimit.components.seconds) seconds"),
+                message)
         }
     }
 

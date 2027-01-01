@@ -35,7 +35,7 @@ import Foundation
 /// }
 /// ```
 ///
-/// If no picture comes for 30 seconds, ``next()`` throws. ``cancel()`` ends a render at any time,
+/// If no picture comes for ten minutes, ``next()`` throws. ``cancel()`` ends a render at any time,
 /// also while a ``next()`` call is waiting: the waiting and every later call return `nil`, and the
 /// render's engine is released. Whoever stops a render early should call `cancel()`; a render
 /// that is simply let go closes its engine as it goes.
@@ -45,7 +45,7 @@ public actor OfflineRender {
     /// Samples in one picture: 40 ms at ``sampleRate``, 25 pictures a second.
     static let samplesPerPicture = 1_920
     /// How long one ``next()`` call waits for its picture before it throws.
-    static let noPictureLimit: Duration = .seconds(30)
+    static let noPictureLimit: Duration = .seconds(600)
     /// How often a waiting ``next()`` asks again. Asking again is a suspension, not a wait on a
     /// thread, and a picture is pulled only at the top of the loop, when the reader is ready.
     static let pollInterval: Duration = .milliseconds(5)
@@ -118,8 +118,8 @@ public actor OfflineRender {
 
     /// Opens a render what ``open(_:samples:)`` opens, reading the waiting clock from `clock`.
     ///
-    /// Tests pass a clock whose time they move themselves, so the 30-second limit can be reached
-    /// without waiting 30 seconds.
+    /// Tests pass a clock whose time they move themselves, so the ten-minute limit can be reached
+    /// without waiting ten minutes.
     static func open(
         _ package: AvatarPackage, samples: [Float], clock: any OfflineRenderClock,
         encoderResource: URL? = nil
@@ -158,7 +158,7 @@ public actor OfflineRender {
     ///   still waiting for its picture; that refusal stops nothing, and the waiting call goes
     ///   on. ``LingoSpeakError/internalFailure(_:)`` when a picture breaks a check described
     ///   in the type documentation, when the engine was asked for a picture and failed, or when no
-    ///   picture came for 30 seconds. A render that throws that way is stopped: every later call
+    ///   picture came for ten minutes. A render that throws that way is stopped: every later call
     ///   throws the same error.
     public func next() async throws -> AvatarFrame? {
         guard !nextInFlight else {
@@ -181,7 +181,8 @@ public actor OfflineRender {
             }
             if clock.now() >= waitingSince + Self.noPictureLimit {
                 let error = LingoSpeakError.internalFailure(
-                    "no picture for 30 seconds at picture \(delivered) of \(totalPictures)")
+                    "no picture for \(Self.noPictureLimit.components.seconds) seconds "
+                    + "at picture \(delivered) of \(totalPictures)")
                 failure = error
                 await closeEngine()
                 throw error
@@ -209,7 +210,7 @@ public actor OfflineRender {
                 nilPolls += 1
                 if nilPolls % 100 == 0 {
                     // A failed engine pulls nothing for good: report its failure at once,
-                    // with its reason, instead of waiting out the 30 seconds.
+                    // with its reason, instead of waiting out the ten minutes.
                     let stats = await engine.stats
                     if let failed = stats.failed {
                         let error = LingoSpeakError.internalFailure(
