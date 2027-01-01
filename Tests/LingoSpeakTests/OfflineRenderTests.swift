@@ -647,13 +647,23 @@ final class OfflineRenderTests: XCTestCase {
         XCTAssertNil(pulled, "a released engine handed out a picture")
     }
 
-    /// Boundary sounds: one sample is one picture once padded, and its sample is carried
-    /// bit for bit with silence after it.
+    /// Boundary sounds: one sample pads to one picture, but a single loud sample is a
+    /// sound with no silence tail behind it: the render stops at that picture with the
+    /// short-tail error instead of handing it out, as for any sound that ends soon
+    /// after its last audible picture. (With a tail after it, the sample is carried
+    /// bit for bit like any other picture's; see testPicturesCarryExactSamples.)
     func testOneSampleSoundIsOnePicture() async throws {
         let render = try await openRender([0.5])
-        let seen = try await collectAll(render, expected: padded([0.5]))
-        XCTAssertEqual(seen.count, 1)
-        XCTAssertTrue(seen.first?.endsReply ?? false)
+        var received = 0
+        do {
+            while try await render.next() != nil {
+                received += 1
+            }
+            XCTFail("a one-sample sound ended cleanly at its only picture")
+        } catch LingoSpeakError.internalFailure(let message) {
+            XCTAssertTrue(message.contains("did not end its reply"), message)
+            XCTAssertEqual(received, 0)
+        }
     }
 
     /// Boundary sounds: one picture of silence is one picture, ending its reply.
