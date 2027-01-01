@@ -5,7 +5,8 @@ in a few lines the avatar listens to the microphone, answers with a local voice 
 with its lips in sync with its voice.
 
 - **`LingoSpeak`**: talking avatars (speech audio in, video frames out), the voice agent
-  (microphone, transcription and spoken replies, with barge-in), the avatar library and metering.
+  (microphone, transcription and spoken replies, with barge-in), narration (a text spoken whole
+  from a voice folder, with every word's time), the avatar library and metering.
 - **`LingoSpeakUI`**: `AvatarView`, a view that draws avatar frames for display in an app.
 
 Status, plainly:

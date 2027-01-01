@@ -11,6 +11,8 @@ project follows [Keep a Changelog](https://keepachangelog.com/).
   a picture, however slowly the pictures are written; it takes the same encoder resource as a
   live engine.
 - `AvatarFrame.filmIndex`: which picture of the film a frame was drawn from.
+- `Narration` (macOS): speak a text whole from a voice folder and get the sound back with every
+  word's begin and end in it; words no rule can sound are reported as unspoken.
 
 ### Fixed
 
