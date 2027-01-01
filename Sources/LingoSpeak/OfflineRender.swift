@@ -94,20 +94,26 @@ public actor OfflineRender {
 
     /// Opens a render of `package` from the whole mono sound at 48 kHz.
     ///
-    /// The engine is unpaced, upright, at picture stride one, with metering off and the encoder
-    /// the package names (`nil` for ``EngineOptions/encoderResource``). The padded sound is fed in
-    /// one call and flushed once, so the engine can draw the whole sound as fast as it can: the
-    /// reader, not the drawing, sets the pace from here on.
+    /// The engine is unpaced, upright, at picture stride one, with metering off, and with the
+    /// encoder resource given here or, when it is `nil`, the one the package names. The padded
+    /// sound is fed in one call and flushed once, so the engine can draw the whole sound as fast
+    /// as it can: the reader, not the drawing, sets the pace from here on.
     ///
     /// - Parameters:
     ///   - package: The avatar to draw.
     ///   - samples: Mono float32 samples at 48 kHz, at least one picture (1920 samples) once
     ///       padded. See the type documentation for the silence the end of the sound needs.
+    ///   - encoderResource: The shared encoder resource to draw with, or `nil` for the one the
+    ///       package names.
     /// - Throws: ``LingoSpeakError/invalidArgument(_:)`` for an empty sound,
     ///   ``LingoSpeakError/notFound(_:)`` when the package or the encoder resource is missing, and
     ///   ``LingoSpeakError/internalFailure(_:)`` for a damaged package or a failed start.
-    public static func open(_ package: AvatarPackage, samples: [Float]) async throws -> OfflineRender {
-        try await open(package, samples: samples, clock: ContinuousOfflineClock())
+    public static func open(
+        _ package: AvatarPackage, samples: [Float], encoderResource: URL? = nil
+    ) async throws -> OfflineRender {
+        try await open(
+            package, samples: samples, clock: ContinuousOfflineClock(),
+            encoderResource: encoderResource)
     }
 
     /// Opens a render what ``open(_:samples:)`` opens, reading the waiting clock from `clock`.
@@ -115,7 +121,8 @@ public actor OfflineRender {
     /// Tests pass a clock whose time they move themselves, so the 30-second limit can be reached
     /// without waiting 30 seconds.
     static func open(
-        _ package: AvatarPackage, samples: [Float], clock: any OfflineRenderClock
+        _ package: AvatarPackage, samples: [Float], clock: any OfflineRenderClock,
+        encoderResource: URL? = nil
     ) async throws -> OfflineRender {
         guard !samples.isEmpty else {
             throw LingoSpeakError.invalidArgument(
@@ -127,7 +134,8 @@ public actor OfflineRender {
             master.append(contentsOf: repeatElement(Float(0), count: samplesPerPicture - remainder))
         }
         let options = EngineOptions(
-            pacing: .unpaced, metering: false, frameMode: .upright, pictureStride: 1)
+            pacing: .unpaced, metering: false, encoderResource: encoderResource,
+            frameMode: .upright, pictureStride: 1)
         let engine = try await AvatarEngine.open(package, options: options)
         await engine.feed(master, sampleRate: sampleRate)
         await engine.flushTail()

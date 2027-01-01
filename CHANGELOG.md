@@ -8,7 +8,8 @@ project follows [Keep a Changelog](https://keepachangelog.com/).
 ### Added
 
 - `OfflineRender`: turn a whole sound into pictures one at a time, without losing or repeating
-  a picture, however slowly the pictures are written.
+  a picture, however slowly the pictures are written; it takes the same encoder resource as a
+  live engine.
 - `AvatarFrame.filmIndex`: which picture of the film a frame was drawn from.
 
 ### Fixed

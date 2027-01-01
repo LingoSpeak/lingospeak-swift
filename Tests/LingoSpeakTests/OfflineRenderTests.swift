@@ -692,6 +692,21 @@ final class OfflineRenderTests: XCTestCase {
         }
     }
 
+    /// An encoder resource that is not there is refused when the render opens.
+    func testMissingEncoderResourceIsNotFound() async throws {
+        let package = try Fixtures.mariaPackage()
+        let missing = FileManager.default.temporaryDirectory
+            .appending(path: "no-such-encoder-\(UUID().uuidString).lsres")
+        do {
+            _ = try await OfflineRender.open(
+                package, samples: sound([.tone(samples: 48_000), .silence(samples: 48_000)]),
+                encoderResource: missing)
+            XCTFail("a missing encoder resource opened a render")
+        } catch LingoSpeakError.notFound {
+            // Refused, as documented.
+        }
+    }
+
     /// An empty sound is refused before any engine is opened for it.
     func testEmptySoundIsRefused() async throws {
         let package = try Fixtures.mariaPackage()
