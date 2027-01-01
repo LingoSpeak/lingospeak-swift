@@ -20,9 +20,12 @@ import Foundation
 /// with the next reply.
 ///
 /// Every picture is checked before it is handed out: it is not a repeat, it carries its place in
-/// its reply and the sound time of that place, and its samples are exactly the sound, picture by
-/// picture, bit for bit. At the last picture the render also checks that the reply ended there and
-/// that the engine handed out no idle, skipped, discarded or repeated picture. Any break stops
+/// its reply and the sound time of that place, it was drawn from the same or the next picture
+/// of the film after the one before it (the film turning back to its first picture at its end,
+/// and standing still in silence for the packages whose film does that), and its
+/// samples are exactly the sound, picture by picture, bit for bit. At the last picture the
+/// render also checks that the reply ended there and that the engine handed out no idle,
+/// skipped, discarded or repeated picture. Any break stops
 /// the render with an error; nothing is handed out for a picture that failed a check.
 ///
 /// ```swift
@@ -50,6 +53,8 @@ public actor OfflineRender {
     nonisolated let engine: AvatarEngine
     /// The sound, padded with silence to a whole number of pictures.
     private let master: [Float]
+    /// How many pictures the package's film has: the count film places wrap at.
+    private let filmCount: Int
     private let clock: any OfflineRenderClock
     /// Pictures handed out so far; the next picture is this index into the sound.
     private var delivered = 0
@@ -61,13 +66,16 @@ public actor OfflineRender {
     private var cancelled = false
     private var failure: LingoSpeakError?
     private var engineClosed = false
+    /// The film place of the picture handed out last, which the next must follow by one.
+    private var lastFilmIndex: Int?
     /// Whether a `next()` call is in flight: pictures come one at a time, in the order they are
     /// asked for, so a second call while one waits would only ask out of turn.
     private var nextInFlight = false
 
-    init(engine: AvatarEngine, master: [Float], clock: any OfflineRenderClock) {
+    init(engine: AvatarEngine, master: [Float], filmCount: Int, clock: any OfflineRenderClock) {
         self.engine = engine
         self.master = master
+        self.filmCount = filmCount
         self.clock = clock
     }
 
@@ -110,7 +118,8 @@ public actor OfflineRender {
         let engine = try await AvatarEngine.open(package, options: options)
         await engine.feed(master, sampleRate: sampleRate)
         await engine.flushTail()
-        return OfflineRender(engine: engine, master: master, clock: clock)
+        return OfflineRender(
+            engine: engine, master: master, filmCount: package.frameCount, clock: clock)
     }
 
     /// The number of pictures in the padded sound.
@@ -188,6 +197,7 @@ public actor OfflineRender {
                 throw error
             }
             delivered += 1
+            lastFilmIndex = frame.filmIndex
             slot = frame.endsReply ? 0 : slot + 1
             if delivered == totalPictures {
                 do {
@@ -221,6 +231,27 @@ public actor OfflineRender {
         await engine.shutdown()
     }
 
+    /// Checks a picture's place in the film against the picture before it: inside the film, and
+    /// the same place or exactly the next one (a film may stand still in silence, depending on
+    /// the package), turning back to the first place at the end of the film. Steps back, jumps
+    /// and wrong turns at the seam are refused. The first picture of a render may be at any
+    /// place inside the film.
+    static func checkFilmIndex(previous: Int?, filmIndex: Int, filmCount: Int) throws {
+        guard filmCount > 0, (0..<filmCount).contains(filmIndex) else {
+            throw LingoSpeakError.internalFailure(
+                "the picture was drawn from film picture \(filmIndex), outside the film's "
+                + "\(filmCount) pictures")
+        }
+        if let previous {
+            let next = (previous + 1) % filmCount
+            guard filmIndex == previous || filmIndex == next else {
+                throw LingoSpeakError.internalFailure(
+                    "the picture was drawn from film picture \(filmIndex), expected "
+                    + "\(previous) or \(next) after film picture \(previous)")
+            }
+        }
+    }
+
     /// Checks one pulled picture against the place it must have in the render.
     ///
     /// `delivered` is the picture's global index and `slot` its place in its reply, counted from
@@ -238,6 +269,12 @@ public actor OfflineRender {
         }
         guard frame.audioRate == Double(Self.sampleRate) else {
             throw fail("the picture's sound is at \(frame.audioRate) Hz, not \(Self.sampleRate) Hz")
+        }
+        do {
+            try Self.checkFilmIndex(
+                previous: lastFilmIndex, filmIndex: frame.filmIndex, filmCount: filmCount)
+        } catch let error as LingoSpeakError {
+            throw fail(error.message)
         }
         guard frame.index == slot else {
             throw fail("the picture is at place \(frame.index) in its reply, expected \(slot)")

@@ -12,6 +12,7 @@ final class OfflineRenderTests: XCTestCase {
     /// What one delivered picture looked like, without keeping its picture.
     private struct Seen: Equatable, Sendable {
         var index: Int
+        var filmIndex: Int
         var audioTime: Double?
         var endsReply: Bool
         var isRepeat: Bool
@@ -99,7 +100,8 @@ final class OfflineRenderTests: XCTestCase {
     /// Records a picture and hashes sampled bytes of it, while holding nothing of it back.
     private func record(of frame: AvatarFrame) -> Seen {
         Seen(
-            index: frame.index, audioTime: frame.audioTime, endsReply: frame.endsReply,
+            index: frame.index, filmIndex: frame.filmIndex, audioTime: frame.audioTime,
+            endsReply: frame.endsReply,
             isRepeat: frame.isRepeat, isIdle: frame.isIdle, audioRate: frame.audioRate,
             width: frame.width, height: frame.height, hash: hash(of: frame))
     }
@@ -420,6 +422,97 @@ final class OfflineRenderTests: XCTestCase {
             XCTAssertEqual(frame.audioTime ?? -1, Double(offset) * 0.04, accuracy: 1e-9)
         }
         XCTAssertEqual(liveStats.framesSkipped, 0)
+    }
+
+    /// A sound longer than the film: the film places run up by one each picture while the
+    /// sound speaks, turn back to the first place at the end of the film, and may stand still
+    /// in the silent tail — over more than one whole turn of this package's film. The render
+    /// itself refuses any other order; this test also reads the places back independently.
+    func testFilmOrderRunsOverMoreThanOneTurnOfTheFilm() async throws {
+        let filmCount = try Fixtures.mariaPackage().frameCount
+        let render = try await openRender(
+            sound([.tone(samples: 1_420_800), .silence(samples: 115_200)]))
+        let seen = try await collectAll(render)
+
+        XCTAssertEqual(seen.count, 800)
+        XCTAssertGreaterThan(seen.count, filmCount)
+        for (previous, picture) in zip(seen, seen.dropFirst()) {
+            let next = (previous.filmIndex + 1) % filmCount
+            XCTAssertTrue(
+                picture.filmIndex == previous.filmIndex || picture.filmIndex == next,
+                "film place stepped from \(previous.filmIndex) to \(picture.filmIndex)")
+        }
+        XCTAssertTrue(
+            zip(seen, seen.dropFirst()).contains {
+                $0.filmIndex == filmCount - 1 && $1.filmIndex == 0
+            },
+            "the film seam was never crossed")
+        XCTAssertTrue(seen.last?.endsReply ?? false)
+    }
+
+    /// Standing still in silence is accepted, as is running up by one and turning at the seam
+    /// from the last place to the first. A step back, a jump by two, a wrong turn at the seam
+    /// and a place outside the film are the render's broken-order error.
+    func testFilmPlaceStepsAreRefusedAndStandingIsAccepted() {
+        XCTAssertNoThrow(
+            try OfflineRender.checkFilmIndex(previous: nil, filmIndex: 118, filmCount: 768))
+        XCTAssertNoThrow(
+            try OfflineRender.checkFilmIndex(previous: 41, filmIndex: 42, filmCount: 768))
+        XCTAssertNoThrow(
+            try OfflineRender.checkFilmIndex(previous: 41, filmIndex: 41, filmCount: 768))
+        XCTAssertNoThrow(
+            try OfflineRender.checkFilmIndex(previous: 767, filmIndex: 0, filmCount: 768))
+        XCTAssertNoThrow(
+            try OfflineRender.checkFilmIndex(previous: 767, filmIndex: 767, filmCount: 768))
+        // Step back, jump by two, wrong seam (over the first place), step back over the seam.
+        for (previous, filmIndex) in [(41, 40), (41, 43), (767, 1), (0, 767)] {
+            XCTAssertThrowsError(
+                try OfflineRender.checkFilmIndex(
+                    previous: previous, filmIndex: filmIndex, filmCount: 768)
+            ) { error in
+                guard case LingoSpeakError.internalFailure = error else {
+                    XCTFail("refused with the wrong error: \(error)")
+                    return
+                }
+            }
+        }
+        XCTAssertThrowsError(
+            try OfflineRender.checkFilmIndex(previous: nil, filmIndex: 768, filmCount: 768)
+        ) { error in
+            guard case LingoSpeakError.internalFailure = error else {
+                XCTFail("refused with the wrong error: \(error)")
+                return
+            }
+        }
+    }
+
+    /// Live frames carry their film place too: picture to picture of a reply it stands still
+    /// or runs up by one, modulo the film's length, and while the reply speaks it runs up.
+    func testLiveFramesCarryFilmPlaceWithoutSkipping() async throws {
+        let engine = try await Fixtures.openMaria(pacing: .realtime)
+        let filmCount = engine.package.frameCount
+        let frames = await engine.frames()
+        let samples = try Fixtures.speechSamples(rate: 16_000)
+        await engine.feed(Array(samples.prefix(16_000)), sampleRate: 16_000)
+        await engine.flushTail()
+        let collected = await Fixtures.collect(frames, timeout: .seconds(60)) { $0.endsReply }
+        let reply = collected.map(\.element).filter { !$0.isIdle }
+        await engine.shutdown()
+
+        XCTAssertGreaterThan(reply.count, 10, "live reply frames: \(reply.count)")
+        var advances = 0
+        for frame in reply {
+            XCTAssertTrue((0..<filmCount).contains(frame.filmIndex))
+        }
+        for (offset, pair) in zip(reply, reply.dropFirst()).enumerated() {
+            let next = (pair.0.filmIndex + 1) % filmCount
+            XCTAssertTrue(
+                pair.1.filmIndex == pair.0.filmIndex || pair.1.filmIndex == next,
+                "live reply picture \(offset + 1) film place stepped "
+                + "from \(pair.0.filmIndex) to \(pair.1.filmIndex)")
+            if pair.1.filmIndex == next { advances += 1 }
+        }
+        XCTAssertGreaterThanOrEqual(advances, 20, "the film place barely rose: \(advances)")
     }
 
     /// An empty sound is refused before any engine is opened for it.
