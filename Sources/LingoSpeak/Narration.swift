@@ -19,25 +19,28 @@ import LingoSpeakCore
 /// await narration.close()
 /// ```
 ///
-/// The text is made speakable first: numbers, dates and signs are read as the
-/// words for them, so `spokenText` in the result is the text as spoken, which
-/// may differ from the text given. Word ranges count graphemes of `spokenText`.
-/// A word no rule could sound (one with no Latin letters) is left out of
-/// `words`; the other words' times still join up around it. The same text at
-/// the same speed gives the same sound.
+/// The text is spoken exactly as given: this voice does not rewrite it, so it
+/// should be in the form to be spoken — numbers and signs as words,
+/// initialisms spelled letter by letter. Word ranges count graphemes of the
+/// text given. A word no rule could sound (one with no Latin letters) is left
+/// out of `words`; the other words' times still join up around it. The same
+/// text at the same speed gives the same sound. A whole line is one run of
+/// the voice while it fits; only a longer line is divided, at an end mark,
+/// else a comma, else the space nearest the middle.
 ///
 /// One call at a time speaks: a second `speak` waits for the first. Cancelling
-/// the calling task stops the speech at its next piece border — a long text is
-/// spoken in pieces, each a short piece of work — and `speak` throws
-/// `CancellationError`. `close()` frees the voice and its memory; a narration
-/// that is simply let go frees it when it goes.
+/// the calling task terminates the run in flight — it ends at the runtime's
+/// next check, and at the very latest when the run ends by itself (well under
+/// a second for one line) — and `speak` throws `CancellationError`. `close()`
+/// frees the voice and its memory; a narration that is simply let go frees it
+/// when it goes.
 ///
 /// Nothing is fetched from the network: the folder is read as it stands, and
 /// opening it loads the voice, which takes a moment.
 public actor Narration {
     /// One word of the spoken text, with its place in the sound.
     public struct Word: Sendable, Equatable {
-        /// The word's range in ``Speech/spokenText``, counted in graphemes.
+        /// The word's range in ``Speech/text``, counted in graphemes.
         /// Following punctuation is not part of the word.
         public var range: Range<Int>
         /// Where the word starts in ``Speech/samples``.
@@ -60,17 +63,16 @@ public actor Narration {
         public var samples: [Float]
         /// The samples' rate in hertz.
         public var sampleRate: Int
-        /// The text as spoken: what was actually pronounced, word by word.
-        /// When the text given was already in spoken form this is that text;
-        /// figures given as figures appear here as the words said for them.
-        public var spokenText: String
+        /// The text as given, whose words `words` range over. It is spoken
+        /// exactly as given; this type does not rewrite it.
+        public var text: String
         /// The words that have a sound, in order.
         public var words: [Word]
 
-        public init(samples: [Float], sampleRate: Int, spokenText: String, words: [Word]) {
+        public init(samples: [Float], sampleRate: Int, text: String, words: [Word]) {
             self.samples = samples
             self.sampleRate = sampleRate
-            self.spokenText = spokenText
+            self.text = text
             self.words = words
         }
     }
@@ -118,17 +120,21 @@ public actor Narration {
         return narration
     }
 
-    /// Speaks `text` at `speed` (1 is normal; below 1 slower).
+    /// Speaks `text` exactly as given at `speed` (1 is normal; below 1 slower).
+    /// Give it in spoken form: words, not figures — the voice does not rewrite
+    /// it, and figures given as figures have no sound here.
     ///
-    /// The sound is the voice's exactly as made. Texts longer than one run of
-    /// the voice are spoken in pieces at word borders and joined as they came,
-    /// so a long line still gives every word's time.
+    /// The sound is the voice's exactly as made, in one run while the line
+    /// fits the voice. A longer line is divided at an end mark, else a comma,
+    /// else the space nearest the middle, and joined as it came, so a long
+    /// line still gives every word's time.
     ///
     /// - Throws: ``LingoSpeakError/invalidArgument(_:)`` for a speed that is
     ///   not positive, for text with nothing to say, or after ``close()``;
     ///   ``LingoSpeakError/internalFailure(_:)`` when the voice fails; and
-    ///   `CancellationError` when the calling task is cancelled, within one
-    ///   short piece of work.
+    ///   `CancellationError` when the calling task is cancelled — the run in
+    ///   flight is terminated, so this throws within the runtime's next check
+    ///   or the run's own end, whichever is first.
     public func speak(_ text: String, speed: Double = 1) async throws -> Speech {
         guard !closed else {
             throw LingoSpeakError.invalidArgument("the narration is closed")
@@ -150,18 +156,11 @@ public actor Narration {
                     throw LingoSpeakError.invalidArgument("the narration is closed")
                 }
                 var result = ls_narration_result()
-                var spokenPointer: UnsafeMutablePointer<CChar>?
-                let status = ls_narration_speak(handle, text, Float(speed), &result, &spokenPointer)
+                let status = ls_narration_speak(handle, text, Float(speed), &result)
                 if status != Status.ok {
-                    if let spokenPointer { ls_string_free(spokenPointer) }
                     if flag.isSet { throw CancellationError() }
                     try Runtime.check(status)
                 }
-                guard let spokenPointer else {
-                    throw LingoSpeakError.internalFailure("the runtime returned no spoken text")
-                }
-                defer { ls_string_free(spokenPointer) }
-                let spokenText = String(cString: spokenPointer)
                 let samples = result.count > 0
                     ? Array(UnsafeBufferPointer(start: result.samples, count: result.count))
                     : []
@@ -172,7 +171,7 @@ public actor Narration {
                         Word(
                             range: Self.graphemeRange(
                                 scalarRange: word.range_start..<word.range_end,
-                                in: spokenText),
+                                in: text),
                             startSample: Int(word.start_sample),
                             endSample: Int(word.end_sample))
                     }
@@ -180,7 +179,7 @@ public actor Narration {
                 return Speech(
                     samples: samples,
                     sampleRate: Int(result.sample_rate),
-                    spokenText: spokenText,
+                    text: text,
                     words: words)
             }
         } onCancel: {
