@@ -3,7 +3,7 @@
 All notable changes to the LingoSpeak Swift SDK are recorded here. This
 project follows [Keep a Changelog](https://keepachangelog.com/).
 
-## [Unreleased]
+## [0.7.2] - 2027-01-01
 
 ### Added
 
