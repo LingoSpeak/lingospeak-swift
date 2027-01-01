@@ -11,7 +11,7 @@ import LingoSpeakCore
 /// has a sound carries where it begins and ends in that sound, in samples.
 ///
 /// ```swift
-/// let narration = try await Narration.open(folder: voiceFolder, voice: "af_heart")
+/// let narration = try await Narration.open(folder: voiceFolder, voice: "warm")
 /// let speech = try await narration.speak("Fetch the file today.", speed: 0.8)
 /// for word in speech.words {
 ///     print(word.startSample, word.endSample)   // this word's place in speech.samples
@@ -68,12 +68,18 @@ public actor Narration {
         public var text: String
         /// The words that have a sound, in order.
         public var words: [Word]
+        /// The words given that have no sound (no Latin letters a rule could
+        /// sound), as written, in order. They are not in `words`.
+        public var unspoken: [String]
 
-        public init(samples: [Float], sampleRate: Int, text: String, words: [Word]) {
+        public init(samples: [Float], sampleRate: Int, text: String, words: [Word],
+            unspoken: [String] = [])
+        {
             self.samples = samples
             self.sampleRate = sampleRate
             self.text = text
             self.words = words
+            self.unspoken = unspoken
         }
     }
 
@@ -94,7 +100,7 @@ public actor Narration {
     ///   - folder: The voice folder: model, voices, symbols, dictionary and
     ///     lexicon, as the file names stand in it.
     ///   - voice: The voice's name in the folder's voice table.
-    ///   - threads: The voice's working threads. 0 (the default) takes the
+    ///   - threads: The voice's working threads, 0…64. 0 (the default) takes the
     ///     runtime's share — the machine's performance cores minus two, clamped
     ///     to 1…8 — never more than the machine leaves free.
     /// - Throws: ``LingoSpeakError/invalidArgument(_:)`` for an empty voice
@@ -104,6 +110,10 @@ public actor Narration {
     public static func open(folder: URL, voice: String, threads: Int = 0) async throws -> Narration {
         guard !voice.isEmpty else {
             throw LingoSpeakError.invalidArgument("a narration needs a voice name")
+        }
+        guard (0...64).contains(threads) else {
+            throw LingoSpeakError.invalidArgument(
+                "threads must be between 0 and 64, got \(threads)")
         }
         let folderPath = folder.path(percentEncoded: false)
         let handle = try await Runtime.runBlocking {
@@ -129,8 +139,8 @@ public actor Narration {
     /// else the space nearest the middle, and joined as it came, so a long
     /// line still gives every word's time.
     ///
-    /// - Throws: ``LingoSpeakError/invalidArgument(_:)`` for a speed that is
-    ///   not positive, for text with nothing to say, or after ``close()``;
+    /// - Throws: ``LingoSpeakError/invalidArgument(_:)`` for a speed outside
+    ///   0.5…2.0, for text with nothing to say, or after ``close()``;
     ///   ``LingoSpeakError/internalFailure(_:)`` when the voice fails; and
     ///   `CancellationError` when the calling task is cancelled — the run in
     ///   flight is terminated, so this throws within the runtime's next check
@@ -139,8 +149,9 @@ public actor Narration {
         guard !closed else {
             throw LingoSpeakError.invalidArgument("the narration is closed")
         }
-        guard speed.isFinite, speed > 0 else {
-            throw LingoSpeakError.invalidArgument("speed must be positive, got \(speed)")
+        guard (0.5...2).contains(speed) else {
+            throw LingoSpeakError.invalidArgument(
+                "speed must be between 0.5 and 2.0, got \(speed)")
         }
         guard !text.isEmpty else {
             throw LingoSpeakError.invalidArgument("a narration needs text to say")
@@ -149,42 +160,48 @@ public actor Narration {
         let flag = CancelFlag()
         return try await withTaskCancellationHandler {
             try await Runtime.runBlocking {
-                if flag.isSet { throw CancellationError() }
-                gate.speechLock.lock()
-                defer { gate.speechLock.unlock() }
-                guard let handle = gate.currentHandle() else {
-                    throw LingoSpeakError.invalidArgument("the narration is closed")
-                }
-                var result = ls_narration_result()
-                let status = ls_narration_speak(handle, text, Float(speed), &result)
-                if status != Status.ok {
-                    if flag.isSet { throw CancellationError() }
-                    try Runtime.check(status)
-                }
-                let samples = result.count > 0
-                    ? Array(UnsafeBufferPointer(start: result.samples, count: result.count))
-                    : []
-                var words: [Word] = []
-                if result.word_count > 0, let wordPointer = result.words {
-                    let raw = UnsafeBufferPointer(start: wordPointer, count: result.word_count)
-                    words = raw.map { word in
-                        Word(
-                            range: Self.graphemeRange(
-                                scalarRange: word.range_start..<word.range_end,
-                                in: text),
-                            startSample: Int(word.start_sample),
-                            endSample: Int(word.end_sample))
+                try gate.run(flag) {
+                    guard let handle = gate.currentHandle() else {
+                        throw LingoSpeakError.invalidArgument("the narration is closed")
                     }
+                    var result = ls_narration_result()
+                    let status = ls_narration_speak(handle, text, Float(speed), &result)
+                    if status != Status.ok {
+                        if flag.isSet { throw CancellationError() }
+                        try Runtime.check(status)
+                    }
+                    let samples = result.count > 0
+                        ? Array(UnsafeBufferPointer(start: result.samples, count: result.count))
+                        : []
+                    var words: [Word] = []
+                    if result.word_count > 0, let wordPointer = result.words {
+                        let raw = UnsafeBufferPointer(start: wordPointer, count: result.word_count)
+                        words = raw.map { word in
+                            Word(
+                                range: Self.graphemeRange(
+                                    scalarRange: word.range_start..<word.range_end,
+                                    in: text),
+                                startSample: Int(word.start_sample),
+                                endSample: Int(word.end_sample))
+                        }
+                    }
+                    var unspoken: [String] = []
+                    if result.unspoken_count > 0, let unspokenPointer = result.unspoken {
+                        unspoken = String(cString: unspokenPointer)
+                            .split(separator: "\n", omittingEmptySubsequences: false)
+                            .map(String.init)
+                    }
+                    return Speech(
+                        samples: samples,
+                        sampleRate: Int(result.sample_rate),
+                        text: text,
+                        words: words,
+                        unspoken: unspoken)
                 }
-                return Speech(
-                    samples: samples,
-                    sampleRate: Int(result.sample_rate),
-                    text: text,
-                    words: words)
             }
         } onCancel: {
             flag.set()
-            gate.cancel()
+            gate.cancel(flag)
         }
     }
 
@@ -230,49 +247,90 @@ public actor Narration {
 
 /// The loaded voice behind a pointer, with the locks of a narration: one lock
 /// the speech holds while it runs (so close waits for it, and a second speech
-/// waits behind it), and a short one for the pointer itself (so cancelling
-/// never waits on either lock for long).
-private final class Gate: @unchecked Sendable {
+/// waits behind it), and a short one for the handle and the speech in flight
+/// (so cancelling never waits on either lock for long, and the handle is
+/// never used after it is freed: every use of it, cancel and close included,
+/// happens under that short lock).
+///
+/// A cancel belongs to one speech: `run` registers its flag as current only
+/// once it holds the speech lock, and `cancel(_:)` reaches the runtime only
+/// when the flag it is handed is that current one. A queued speech that is
+/// cancelled never starts — `run` refuses it at the lock — and its cancel
+/// leaves the speech in flight untouched.
+final class Gate: @unchecked Sendable {
     let speechLock = NSLock()
-    private let handleLock = NSLock()
+    private let stateLock = NSLock()
     private var handle: OpaquePointer?
+    private var current: CancelFlag?
 
     func setHandle(_ pointer: OpaquePointer) {
-        handleLock.lock()
+        stateLock.lock()
         handle = pointer
-        handleLock.unlock()
+        stateLock.unlock()
     }
 
     func currentHandle() -> OpaquePointer? {
-        handleLock.lock()
-        defer { handleLock.unlock() }
+        stateLock.lock()
+        defer { stateLock.unlock() }
         return handle
     }
 
-    /// Asks the speech in flight to stop at its next piece border. Sets a flag
-    /// in the runtime only; never waits.
-    func cancel() {
-        guard let handle = currentHandle() else { return }
+    /// Runs `operation` as the one speech: waits for any speech in flight,
+    /// registers `flag`, and refuses — without calling `operation` — when
+    /// `flag` was already cancelled while waiting.
+    func run<T>(_ flag: CancelFlag, _ operation: () throws -> T) throws -> T {
+        if flag.isSet { throw CancellationError() }
+        speechLock.lock()
+        defer { speechLock.unlock() }
+        stateLock.lock()
+        current = flag
+        stateLock.unlock()
+        defer {
+            stateLock.lock()
+            if current === flag { current = nil }
+            stateLock.unlock()
+        }
+        if flag.isSet { throw CancellationError() }
+        return try operation()
+    }
+
+    /// Asks the speech in flight to stop, but only when `flag` is that
+    /// speech's own flag: a queued speech's cancel never reaches it. The
+    /// runtime call happens under the state lock, so the handle cannot be
+    /// freed underneath it.
+    func cancel(_ flag: CancelFlag) {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        guard current === flag, let handle else { return }
         ls_narration_cancel(handle)
     }
 
-    /// Cancels any speech, waits for it to stop, then frees the voice.
+    /// Cancels any speech, waits for it to stop, then frees the voice. The
+    /// free happens under the state lock, so no cancel can use the handle
+    /// after it.
     func closeNow() {
-        cancel()
+        stateLock.lock()
+        let flag = current
+        if let handle {
+            ls_narration_cancel(handle)
+        }
+        stateLock.unlock()
+        flag?.set()
         speechLock.lock()
         defer { speechLock.unlock() }
-        handleLock.lock()
+        stateLock.lock()
         let pointer = handle
         handle = nil
-        handleLock.unlock()
+        current = nil
         if let pointer {
             ls_narration_close(pointer)
         }
+        stateLock.unlock()
     }
 }
 
 /// A cancellation flag a task's handler sets and a blocking call reads.
-private final class CancelFlag: @unchecked Sendable {
+final class CancelFlag: @unchecked Sendable {
     private let lock = NSLock()
     private var value = false
 
