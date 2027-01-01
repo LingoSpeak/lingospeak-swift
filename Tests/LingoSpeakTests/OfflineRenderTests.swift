@@ -50,11 +50,15 @@ final class OfflineRenderTests: XCTestCase {
 
         func sleep(for duration: Duration) async throws {
             if Task.isCancelled { throw CancellationError() }
+            advance()
+            try await Task.sleep(for: duration)
+        }
+
+        private func advance() {
             lock.lock()
             elapsed += step
             sleeps += 1
             lock.unlock()
-            await Task.yield()
         }
     }
 
@@ -93,7 +97,7 @@ final class OfflineRenderTests: XCTestCase {
     }
 
     /// Records a picture and hashes sampled bytes of it, while holding nothing of it back.
-    private func seen(of frame: AvatarFrame) -> Seen {
+    private func record(of frame: AvatarFrame) -> Seen {
         Seen(
             index: frame.index, audioTime: frame.audioTime, endsReply: frame.endsReply,
             isRepeat: frame.isRepeat, isIdle: frame.isIdle, audioRate: frame.audioRate,
@@ -154,7 +158,7 @@ final class OfflineRenderTests: XCTestCase {
                         "picture \(n) sample \(offset) differs from the sound")
                 }
             }
-            seen.append(seen(of: frame))
+            seen.append(record(of: frame))
         }
         return seen
     }
@@ -176,23 +180,32 @@ final class OfflineRenderTests: XCTestCase {
     /// A reader that stands still for four seconds after its first picture — far longer than any
     /// queue of pictures holds — then reads to the end: every picture arrives once, in order,
     /// with its own picture. A delivery that repeated pictures for a slow reader fails here on
-    /// the repeated flags and on the repeated hashes.
+    /// the repeated flags and on the repeated buffers.
     func testDelayedReaderLosesAndRepeatsNothing() async throws {
         let sound = sound([.tone(samples: 96_000), .silence(samples: 76_800)])
         let render = try await openRender(sound)
 
-        let first = try XCTUnwrap(try await render.next())
-        let firstSeen = seen(of: first)
+        let firstPulled = try await render.next()
+        let first = try XCTUnwrap(firstPulled)
+        let firstSeen = record(of: first)
         try await Task.sleep(for: .seconds(4))
 
+        // The pictures are kept in this one test so their buffers cannot be reused by the
+        // pool: a repeated picture would arrive as the identical buffer, and distinct
+        // pictures from one engine pool never share one while it is held.
+        var held = [first]
         var seen = [firstSeen]
         while let frame = try await render.next() {
-            seen.append(seen(of: frame))
+            held.append(frame)
+            seen.append(record(of: frame))
         }
-        XCTAssertNil(try await render.next(), "a finished render must keep returning nil")
+        let afterEnd = try await render.next()
+        XCTAssertNil(afterEnd, "a finished render must keep returning nil")
 
         XCTAssertEqual(seen.count, 90)
-        XCTAssertEqual(Set(seen.map(\.hash)).count, seen.count, "a picture was repeated")
+        XCTAssertEqual(
+            Set(held.map { ObjectIdentifier($0.pixelBuffer) }).count, held.count,
+            "a picture was repeated")
         XCTAssertTrue(seen.allSatisfy { !$0.isRepeat && !$0.isIdle })
         XCTAssertTrue(seen.allSatisfy { $0.audioRate == 48_000 && $0.width == 720 && $0.height == 1280 })
         XCTAssertTrue(seen.last?.endsReply ?? false)
@@ -273,7 +286,37 @@ final class OfflineRenderTests: XCTestCase {
         await render.cancel()
         let waited = try await waiting.value
         XCTAssertNil(waited)
-        XCTAssertNil(try await render.next())
+        let afterCancel = try await render.next()
+        XCTAssertNil(afterCancel)
+    }
+
+    /// Two `next()` calls at the same time would ask out of turn, two pictures for one place:
+    /// the second call is refused at once with an invalid-argument error, the waiting call goes
+    /// on and hands out its picture, and the render reads on as before.
+    func testSecondNextWhileOneWaitsIsRefusedAndRenderGoesOn() async throws {
+        let clock = FakeClock(step: .milliseconds(5))
+        let render = try await openRender(
+            sound([.tone(samples: 48_000), .silence(samples: 48_000)]), clock: clock)
+
+        let waiting = Task { try await render.next() }
+        let deadline = ContinuousClock.now + .seconds(15)
+        while clock.sleepCount() == 0, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        XCTAssertGreaterThan(clock.sleepCount(), 0, "next() never waited")
+
+        do {
+            _ = try await render.next()
+            XCTFail("a second next() while one waited was not refused")
+        } catch LingoSpeakError.invalidArgument(let message) {
+            XCTAssertTrue(message.contains("already waiting"), message)
+        }
+
+        let waited = try await waiting.value
+        XCTAssertNotNil(waited, "the waiting call must still hand out its picture")
+        let following = try await render.next()
+        XCTAssertNotNil(following, "the render must read on after the refusal")
+        await render.cancel()
     }
 
     /// Cancelling in the middle of a render ends it: pictures already handed out stand, and
@@ -282,12 +325,15 @@ final class OfflineRenderTests: XCTestCase {
         let render = try await openRender(
             sound([.tone(samples: 48_000), .silence(samples: 48_000)]))
         for _ in 0..<5 {
-            XCTAssertNotNil(try await render.next())
+            let frame = try await render.next()
+            XCTAssertNotNil(frame)
         }
 
         await render.cancel()
-        XCTAssertNil(try await render.next())
-        XCTAssertNil(try await render.next())
+        let firstAfterCancel = try await render.next()
+        XCTAssertNil(firstAfterCancel)
+        let secondAfterCancel = try await render.next()
+        XCTAssertNil(secondAfterCancel)
 
         let stats = await render.engine.stats
         XCTAssertEqual(stats.framesPulled, 5)
@@ -346,7 +392,8 @@ final class OfflineRenderTests: XCTestCase {
         let render = try await openRender(
             sound([.tone(samples: 48_000), .silence(samples: 48_000)]))
         for _ in 0..<10 {
-            XCTAssertNotNil(try await render.next())
+            let frame = try await render.next()
+            XCTAssertNotNil(frame)
         }
         await render.cancel()
 

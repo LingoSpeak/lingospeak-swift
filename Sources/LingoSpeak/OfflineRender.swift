@@ -61,6 +61,9 @@ public actor OfflineRender {
     private var cancelled = false
     private var failure: LingoSpeakError?
     private var engineClosed = false
+    /// Whether a `next()` call is in flight: pictures come one at a time, in the order they are
+    /// asked for, so a second call while one waits would only ask out of turn.
+    private var nextInFlight = false
 
     init(engine: AvatarEngine, master: [Float], clock: any OfflineRenderClock) {
         self.engine = engine
@@ -119,11 +122,20 @@ public actor OfflineRender {
     /// picture: the caller may take any time it needs before asking for the next. The last picture
     /// is the last of its reply, and the call after it returns `nil`.
     ///
-    /// - Throws: ``LingoSpeakError/internalFailure(_:)`` when a picture breaks a check described
+    /// - Throws: ``LingoSpeakError/invalidArgument(_:)`` when an earlier `next()` call is
+    ///   still waiting for its picture; that refusal stops nothing, and the waiting call goes
+    ///   on. ``LingoSpeakError/internalFailure(_:)`` when a picture breaks a check described
     ///   in the type documentation, when the engine was asked for a picture and failed, or when no
-    ///   picture came for 30 seconds. A render that throws is stopped: every later call throws the
-    ///   same error.
+    ///   picture came for 30 seconds. A render that throws that way is stopped: every later call
+    ///   throws the same error.
     public func next() async throws -> AvatarFrame? {
+        guard !nextInFlight else {
+            throw LingoSpeakError.invalidArgument(
+                "a next() call is already waiting for its picture: "
+                + "wait for it to return before calling next() again")
+        }
+        nextInFlight = true
+        defer { nextInFlight = false }
         if let failure { throw failure }
         if finished || cancelled { return nil }
         let waitingSince = clock.now()
