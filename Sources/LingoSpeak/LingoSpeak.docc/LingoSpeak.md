@@ -13,6 +13,10 @@ A ``VoiceAgent`` turns the avatar into someone to talk to. It listens to the mic
 cancellation, transcribes the user, writes a reply with a local language model, and speaks it
 through the avatar, with no network. The user can interrupt the avatar by speaking over it.
 
+A ``Narration`` speaks a text whole from a voice folder — a line for a video, say — and gives
+back the sound with every word's begin and end in it, so the words can be shown as they are
+spoken. It never touches the microphone and never uses a network.
+
 The LingoSpeakUI library adds `AvatarView`, a SwiftUI view that shows an engine's frames.
 
 The engine itself is a closed-source binary (`LingoSpeakCore.xcframework`, downloaded and
@@ -71,6 +75,10 @@ AvatarView(engine: engine)
 - ``VoiceModels``
 - ``VoiceEvent``
 - ``TurnTimeline``
+
+### Narration
+
+- ``Narration``
 
 ### The account
 
