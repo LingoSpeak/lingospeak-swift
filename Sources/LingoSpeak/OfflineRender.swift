@@ -1,0 +1,297 @@
+import Foundation
+
+/// Turns a whole sound into pictures, one at a time, without loss.
+///
+/// Open a render with a package and the whole mono sound at 48 kHz. The sound is padded with
+/// silence to a whole number of pictures (40 ms, 1920 samples, at 25 pictures a second), fed to a
+/// fresh engine of its own in one go, and the reply is flushed once. Each call to ``next()`` then
+/// asks the engine for exactly one picture and waits for it without holding a thread, so a reader
+/// that writes slowly loses and repeats nothing, however long it takes between pictures.
+///
+/// The engine of a render is separate from every live engine in the same process: opening,
+/// pulling and cancelling a render changes no live engine. A render has no pump, no subscriber, no
+/// player and no microphone, and it never hands out an idle picture.
+///
+/// The sound should end with at least 0.6 seconds of silence. A reply ends by itself after 0.6
+/// seconds of silence in its sound, and a sound that ends soon after its last audible picture is
+/// given a silent tail by the engine when it is flushed: such a render ends with an error at its
+/// last expected picture instead of silently changing the count. A sound may contain longer
+/// silences in the middle, and at the start: each one ends a reply there, and the render goes on
+/// with the next reply.
+///
+/// Every picture is checked before it is handed out: it is not a repeat, it carries its place in
+/// its reply and the sound time of that place, and its samples are exactly the sound, picture by
+/// picture, bit for bit. At the last picture the render also checks that the reply ended there and
+/// that the engine handed out no idle, skipped, discarded or repeated picture. Any break stops
+/// the render with an error; nothing is handed out for a picture that failed a check.
+///
+/// ```swift
+/// let render = try await OfflineRender.open(maria, samples: sound)
+/// while let frame = try await render.next() {
+///     try write(frame)   // however slowly the writing goes
+/// }
+/// ```
+///
+/// If no picture comes for 30 seconds, ``next()`` throws. ``cancel()`` ends a render at any time,
+/// also while a ``next()`` call is waiting: the waiting and every later call return `nil`, and the
+/// render's engine is released.
+public actor OfflineRender {
+    /// The sample rate of the sound a render takes: mono float32 samples at 48 kHz.
+    static let sampleRate = 48_000
+    /// Samples in one picture: 40 ms at ``sampleRate``, 25 pictures a second.
+    static let samplesPerPicture = 1_920
+    /// How long one ``next()`` call waits for its picture before it throws.
+    static let noPictureLimit: Duration = .seconds(30)
+    /// How often a waiting ``next()`` asks again. Asking again is a suspension, not a wait on a
+    /// thread, and a picture is pulled only at the top of the loop, when the reader is ready.
+    static let pollInterval: Duration = .milliseconds(5)
+
+    /// The fresh engine this render pulls from, and nothing else pulls from it.
+    nonisolated let engine: AvatarEngine
+    /// The sound, padded with silence to a whole number of pictures.
+    private let master: [Float]
+    private let clock: any OfflineRenderClock
+    /// Pictures handed out so far; the next picture is this index into the sound.
+    private var delivered = 0
+    /// The next picture's place in its reply: 0 at the start of a reply, and counted from there
+    /// after every picture that ended one.
+    private var slot = 0
+    /// Set once the last picture has been handed out and checked.
+    private var finished = false
+    private var cancelled = false
+    private var failure: LingoSpeakError?
+    private var engineClosed = false
+
+    init(engine: AvatarEngine, master: [Float], clock: any OfflineRenderClock) {
+        self.engine = engine
+        self.master = master
+        self.clock = clock
+    }
+
+    /// Opens a render of `package` from the whole mono sound at 48 kHz.
+    ///
+    /// The engine is unpaced, upright, at picture stride one, with metering off and the encoder
+    /// the package names (`nil` for ``EngineOptions/encoderResource``). The padded sound is fed in
+    /// one call and flushed once, so the engine can draw the whole sound as fast as it can: the
+    /// reader, not the drawing, sets the pace from here on.
+    ///
+    /// - Parameters:
+    ///   - package: The avatar to draw.
+    ///   - samples: Mono float32 samples at 48 kHz, at least one picture (1920 samples) once
+    ///       padded. See the type documentation for the silence the end of the sound needs.
+    /// - Throws: ``LingoSpeakError/invalidArgument(_:)`` for an empty sound,
+    ///   ``LingoSpeakError/notFound(_:)`` when the package or the encoder resource is missing, and
+    ///   ``LingoSpeakError/internalFailure(_:)`` for a damaged package or a failed start.
+    public static func open(_ package: AvatarPackage, samples: [Float]) async throws -> OfflineRender {
+        try await open(package, samples: samples, clock: ContinuousOfflineClock())
+    }
+
+    /// Opens a render what ``open(_:samples:)`` opens, reading the waiting clock from `clock`.
+    ///
+    /// Tests pass a clock whose time they move themselves, so the 30-second limit can be reached
+    /// without waiting 30 seconds.
+    static func open(
+        _ package: AvatarPackage, samples: [Float], clock: any OfflineRenderClock
+    ) async throws -> OfflineRender {
+        guard !samples.isEmpty else {
+            throw LingoSpeakError.invalidArgument(
+                "an offline render needs sound: at least one picture of samples")
+        }
+        var master = samples
+        let remainder = master.count % samplesPerPicture
+        if remainder != 0 {
+            master.append(contentsOf: repeatElement(Float(0), count: samplesPerPicture - remainder))
+        }
+        let options = EngineOptions(
+            pacing: .unpaced, metering: false, frameMode: .upright, pictureStride: 1)
+        let engine = try await AvatarEngine.open(package, options: options)
+        await engine.feed(master, sampleRate: sampleRate)
+        await engine.flushTail()
+        return OfflineRender(engine: engine, master: master, clock: clock)
+    }
+
+    /// The number of pictures in the padded sound.
+    private var totalPictures: Int { master.count / Self.samplesPerPicture }
+
+    /// The next picture of the sound, or `nil` at the end of the render.
+    ///
+    /// Waits without blocking a thread until the picture is drawn, and gives exactly that one
+    /// picture: the caller may take any time it needs before asking for the next. The last picture
+    /// is the last of its reply, and the call after it returns `nil`.
+    ///
+    /// - Throws: ``LingoSpeakError/internalFailure(_:)`` when a picture breaks a check described
+    ///   in the type documentation, when the engine was asked for a picture and failed, or when no
+    ///   picture came for 30 seconds. A render that throws is stopped: every later call throws the
+    ///   same error.
+    public func next() async throws -> AvatarFrame? {
+        if let failure { throw failure }
+        if finished || cancelled { return nil }
+        let waitingSince = clock.now()
+        while true {
+            if cancelled { return nil }
+            if Task.isCancelled {
+                cancelled = true
+                await closeEngine()
+                return nil
+            }
+            if clock.now() >= waitingSince + Self.noPictureLimit {
+                let error = LingoSpeakError.internalFailure(
+                    "no picture for 30 seconds at picture \(delivered) of \(totalPictures)")
+                failure = error
+                await closeEngine()
+                throw error
+            }
+            let pulled: AvatarFrame?
+            do {
+                pulled = try await engine.pullNextFrame()
+            } catch let error as LingoSpeakError {
+                failure = error
+                await closeEngine()
+                throw error
+            } catch {
+                let error = LingoSpeakError.internalFailure(
+                    "pulling a picture failed: \(error)")
+                failure = error
+                await closeEngine()
+                throw error
+            }
+            if cancelled { return nil }
+            guard let frame = pulled else {
+                do {
+                    try await clock.sleep(for: Self.pollInterval)
+                } catch {
+                    // The calling task was cancelled while waiting: the render ends as
+                    // `cancel()` ends it.
+                    cancelled = true
+                    await closeEngine()
+                    return nil
+                }
+                continue
+            }
+            do {
+                try check(frame)
+            } catch let error as LingoSpeakError {
+                failure = error
+                await closeEngine()
+                throw error
+            }
+            delivered += 1
+            slot = frame.endsReply ? 0 : slot + 1
+            if delivered == totalPictures {
+                do {
+                    try await checkFinalCounts()
+                } catch let error as LingoSpeakError {
+                    failure = error
+                    await closeEngine()
+                    throw error
+                }
+                finished = true
+                await closeEngine()
+            }
+            return frame
+        }
+    }
+
+    /// Ends the render now and releases its engine.
+    ///
+    /// A ``next()`` call that is waiting returns `nil`, as does every later call. Pictures already
+    /// handed out are unaffected.
+    public func cancel() async {
+        if finished || cancelled { return }
+        cancelled = true
+        await closeEngine()
+    }
+
+    /// Closes this render's engine, once.
+    private func closeEngine() async {
+        guard !engineClosed else { return }
+        engineClosed = true
+        await engine.shutdown()
+    }
+
+    /// Checks one pulled picture against the place it must have in the render.
+    ///
+    /// `delivered` is the picture's global index and `slot` its place in its reply, counted from
+    /// the last picture that ended a reply.
+    private func check(_ frame: AvatarFrame) throws {
+        let n = delivered
+        func fail(_ what: String) -> LingoSpeakError {
+            LingoSpeakError.internalFailure("picture \(n) of \(totalPictures): \(what)")
+        }
+        guard !frame.isRepeat else {
+            throw fail("the picture is a repeat of the one before it")
+        }
+        guard let audioTime = frame.audioTime else {
+            throw fail("the picture carries no place in a reply (it is idle or closing)")
+        }
+        guard frame.audioRate == Double(Self.sampleRate) else {
+            throw fail("the picture's sound is at \(frame.audioRate) Hz, not \(Self.sampleRate) Hz")
+        }
+        guard frame.index == slot else {
+            throw fail("the picture is at place \(frame.index) in its reply, expected \(slot)")
+        }
+        guard abs(audioTime - Double(slot) / 25) < 1e-9 else {
+            throw fail(
+                "the picture's sound starts at \(audioTime) seconds in its reply, "
+                + "expected \(Double(slot) / 25)")
+        }
+        guard frame.audio.frameLength == UInt32(Self.samplesPerPicture),
+            let channel = frame.audio.floatChannelData?[0]
+        else {
+            throw fail("the picture's sound is not one picture of samples")
+        }
+        let base = n * Self.samplesPerPicture
+        for offset in 0..<Self.samplesPerPicture {
+            guard channel[offset].bitPattern == master[base + offset].bitPattern else {
+                throw fail(
+                    "its samples differ from the sound at sample \(base + offset), "
+                    + "bit for bit")
+            }
+        }
+        if n == totalPictures - 1 {
+            guard frame.endsReply else {
+                throw fail(
+                    "the last picture did not end its reply: the sound must end with at "
+                    + "least 0.6 seconds of silence for a render to end at its last picture")
+            }
+        }
+    }
+
+    /// Checks, after the last picture, that the engine of this render handed out nothing idle,
+    /// skipped, discarded or repeated, and exactly the pictures of the sound.
+    private func checkFinalCounts() async throws {
+        let stats = await engine.stats
+        guard stats.failed == nil, stats.idleFrames == 0, stats.framesSkipped == 0,
+            stats.framesDiscarded == 0, stats.repeatedPictures == 0,
+            stats.framesPulled == totalPictures
+        else {
+            throw LingoSpeakError.internalFailure(
+                "picture \(totalPictures) of \(totalPictures): the engine counts at the end "
+                + "are pulled \(stats.framesPulled), idle \(stats.idleFrames), skipped "
+                + "\(stats.framesSkipped), discarded \(stats.framesDiscarded), repeated "
+                + "\(stats.repeatedPictures), failed \(stats.failed ?? "no")")
+        }
+    }
+}
+
+/// The clock a waiting `next()` reads, in whatever units of patience a caller
+/// (in practice, a test) gives it: `now()` only ever moves forwards.
+protocol OfflineRenderClock: Sendable {
+    /// Monotonic time from an arbitrary starting point.
+    func now() -> Duration
+    /// Waits for `duration`, suspending the caller without holding a thread.
+    func sleep(for duration: Duration) async throws
+}
+
+/// The ``OfflineRenderClock`` of a render in ordinary use: stopped time, slept through.
+struct ContinuousOfflineClock: OfflineRenderClock {
+    private let start = ContinuousClock.now
+
+    func now() -> Duration {
+        start.duration(to: ContinuousClock.now)
+    }
+
+    func sleep(for duration: Duration) async throws {
+        try await Task.sleep(for: duration)
+    }
+}

@@ -1,0 +1,405 @@
+import AVFoundation
+import CoreVideo
+import Foundation
+import XCTest
+
+@testable import LingoSpeak
+
+/// ``OfflineRender``: a whole sound becomes exactly its pictures, one pull at a time, with every
+/// picture checked. These tests open no audio output and no microphone: pictures are pulled and
+/// let go, and only their records are kept.
+final class OfflineRenderTests: XCTestCase {
+    /// What one delivered picture looked like, without keeping its picture.
+    private struct Seen: Equatable, Sendable {
+        var index: Int
+        var audioTime: Double?
+        var endsReply: Bool
+        var isRepeat: Bool
+        var isIdle: Bool
+        var audioRate: Double
+        var width: Int
+        var height: Int
+        /// A hash of every 251st byte of the picture, row by row: two identical pictures hash
+        /// alike, and moving pictures in practice never collide on the sampled bytes.
+        var hash: UInt64
+    }
+
+    /// A clock whose time moves only when waited on, by the step it was given. The render under
+    /// test waits through it; the test decides how much waiting time passes.
+    private final class FakeClock: OfflineRenderClock, @unchecked Sendable {
+        private let lock = NSLock()
+        private var elapsed: Duration = .zero
+        private var sleeps = 0
+        private let step: Duration
+
+        init(step: Duration) {
+            self.step = step
+        }
+
+        func now() -> Duration {
+            lock.lock()
+            defer { lock.unlock() }
+            return elapsed
+        }
+
+        func sleepCount() -> Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return sleeps
+        }
+
+        func sleep(for duration: Duration) async throws {
+            if Task.isCancelled { throw CancellationError() }
+            lock.lock()
+            elapsed += step
+            sleeps += 1
+            lock.unlock()
+            await Task.yield()
+        }
+    }
+
+    // MARK: - Sounds
+
+    private enum Part {
+        case tone(samples: Int)
+        case silence(samples: Int)
+    }
+
+    /// Builds a sound from its parts. Tone samples come from a fixed generator that never
+    /// repeats, so a picture shifted by even one sample cannot pass for the picture it stands
+    /// in; every tone chunk is far above the silence the engine listens for.
+    private func sound(_ parts: [Part]) -> [Float] {
+        var out: [Float] = []
+        var state: UInt32 = 2_466_531_357
+        for part in parts {
+            switch part {
+            case .tone(let count):
+                for _ in 0..<count {
+                    state = state &* 1_664_525 &+ 1_013_904_223
+                    out.append(Float(state >> 8) / Float(1 << 24) * 0.6 - 0.3)
+                }
+            case .silence(let count):
+                out.append(contentsOf: repeatElement(Float(0), count: count))
+            }
+        }
+        return out
+    }
+
+    /// The sound padded with silence to a whole number of pictures, as a render pads it.
+    private func padded(_ samples: [Float]) -> [Float] {
+        var out = samples
+        while out.count % 1920 != 0 { out.append(0) }
+        return out
+    }
+
+    /// Records a picture and hashes sampled bytes of it, while holding nothing of it back.
+    private func seen(of frame: AvatarFrame) -> Seen {
+        Seen(
+            index: frame.index, audioTime: frame.audioTime, endsReply: frame.endsReply,
+            isRepeat: frame.isRepeat, isIdle: frame.isIdle, audioRate: frame.audioRate,
+            width: frame.width, height: frame.height, hash: hash(of: frame))
+    }
+
+    private func hash(of frame: AvatarFrame) -> UInt64 {
+        let picture = frame.pixelBuffer
+        CVPixelBufferLockBaseAddress(picture, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(picture, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(picture) else { return 0 }
+        let width = CVPixelBufferGetWidth(picture) * 4
+        let height = CVPixelBufferGetHeight(picture)
+        let row = CVPixelBufferGetBytesPerRow(picture)
+        let bytes = base.assumingMemoryBound(to: UInt8.self)
+        var hash: UInt64 = 14_695_981_039_346_656
+        hash ^= UInt64(width) &+ UInt64(height) &<< 32
+        for y in 0..<height {
+            var x = 0
+            while x < width {
+                hash ^= UInt64(bytes[y * row + x])
+                hash &*= 1_099_511_628_211
+                x += 251
+            }
+        }
+        return hash
+    }
+
+    /// Opens a render, or skips when an input of the engine is missing.
+    private func openRender(
+        _ samples: [Float], clock: (any OfflineRenderClock)? = nil
+    ) async throws -> OfflineRender {
+        let package = try Fixtures.mariaPackage()
+        do {
+            if let clock {
+                return try await OfflineRender.open(package, samples: samples, clock: clock)
+            }
+            return try await OfflineRender.open(package, samples: samples)
+        } catch LingoSpeakError.notFound(let message) {
+            throw XCTSkip("an input of the avatar engine is missing: \(message)")
+        }
+    }
+
+    /// Pulls a render to its end, checking each picture's samples bit for bit against `expected`
+    /// (the padded sound) when one is given, and keeping only each picture's record.
+    private func collectAll(
+        _ render: OfflineRender, expected: [Float]? = nil
+    ) async throws -> [Seen] {
+        var seen: [Seen] = []
+        while let frame = try await render.next() {
+            if let expected {
+                let n = seen.count
+                let samples = Fixtures.samples(of: frame.audio)
+                XCTAssertEqual(samples.count, 1920, "picture \(n) sound count")
+                for offset in 0..<min(samples.count, 1920) {
+                    XCTAssertEqual(
+                        samples[offset].bitPattern, expected[n * 1920 + offset].bitPattern,
+                        "picture \(n) sample \(offset) differs from the sound")
+                }
+            }
+            seen.append(seen(of: frame))
+        }
+        return seen
+    }
+
+    /// The places pictures must have in their replies, recomputed from where replies ended.
+    private func XCTAssertLocalPlaces(_ seen: [Seen]) {
+        var slot = 0
+        for (n, picture) in seen.enumerated() {
+            XCTAssertEqual(picture.index, slot, "picture \(n) place in its reply")
+            XCTAssertEqual(
+                picture.audioTime ?? -1, Double(slot) / 25, accuracy: 1e-9,
+                "picture \(n) sound time")
+            slot = picture.endsReply ? 0 : slot + 1
+        }
+    }
+
+    // MARK: - Tests
+
+    /// A reader that stands still for four seconds after its first picture — far longer than any
+    /// queue of pictures holds — then reads to the end: every picture arrives once, in order,
+    /// with its own picture. A delivery that repeated pictures for a slow reader fails here on
+    /// the repeated flags and on the repeated hashes.
+    func testDelayedReaderLosesAndRepeatsNothing() async throws {
+        let sound = sound([.tone(samples: 96_000), .silence(samples: 76_800)])
+        let render = try await openRender(sound)
+
+        let first = try XCTUnwrap(try await render.next())
+        let firstSeen = seen(of: first)
+        try await Task.sleep(for: .seconds(4))
+
+        var seen = [firstSeen]
+        while let frame = try await render.next() {
+            seen.append(seen(of: frame))
+        }
+        XCTAssertNil(try await render.next(), "a finished render must keep returning nil")
+
+        XCTAssertEqual(seen.count, 90)
+        XCTAssertEqual(Set(seen.map(\.hash)).count, seen.count, "a picture was repeated")
+        XCTAssertTrue(seen.allSatisfy { !$0.isRepeat && !$0.isIdle })
+        XCTAssertTrue(seen.allSatisfy { $0.audioRate == 48_000 && $0.width == 720 && $0.height == 1280 })
+        XCTAssertTrue(seen.last?.endsReply ?? false)
+        XCTAssertGreaterThan(seen.filter(\.endsReply).count, 1)
+        XCTAssertLocalPlaces(seen)
+    }
+
+    /// Silences of 0.6 s at the start, 0.65 s and 1.2 s inside: every one ends a reply there, the
+    /// render goes on with the next reply, and no picture, sample or place is lost across an end.
+    /// The ends are at the pictures that complete the silences: the 15th silent picture of the
+    /// opening, of the 0.65 s pause and of the 1.2 s pause, then the last picture of the
+    /// remaining silent tail.
+    func testPausesInsideSoundEndRepliesAndLoseNothing() async throws {
+        let sound = sound([
+            .silence(samples: 28_800),
+            .tone(samples: 48_000),
+            .silence(samples: 31_200),
+            .tone(samples: 48_000),
+            .silence(samples: 57_600),
+            .tone(samples: 48_000),
+            .silence(samples: 48_000),
+        ])
+        let expected = padded(sound)
+        let render = try await openRender(sound)
+        let seen = try await collectAll(render, expected: expected)
+
+        XCTAssertEqual(seen.count, expected.count / 1920)
+        let ends = seen.enumerated().compactMap { $0.element.endsReply ? $0.offset : nil }
+        print("PAUSES ends at pictures \(ends) of \(seen.count)")
+        XCTAssertEqual(ends, [14, 54, 96, 151, seen.count - 1])
+        XCTAssertTrue(seen.allSatisfy { !$0.isRepeat && !$0.isIdle })
+        XCTAssertLocalPlaces(seen)
+    }
+
+    /// Every picture carries exactly its 1920 samples of the sound, bit for bit: the generator
+    /// never repeats a value pattern, so a shifted, padded or resampled picture fails here.
+    func testPicturesCarryExactSamples() async throws {
+        let sound = sound([.tone(samples: 48_000), .silence(samples: 9_600), .tone(samples: 48_000), .silence(samples: 48_000)])
+        let expected = padded(sound)
+        let render = try await openRender(sound)
+        let seen = try await collectAll(render, expected: expected)
+
+        XCTAssertEqual(seen.count, expected.count / 1920)
+        XCTAssertTrue(seen.allSatisfy { !$0.isRepeat && !$0.isIdle && $0.audioRate == 48_000 })
+        XCTAssertTrue(seen.last?.endsReply ?? false)
+        XCTAssertLocalPlaces(seen)
+    }
+
+    /// A sound whose length is not a multiple of 1920 samples is padded with silence to the
+    /// next whole picture, and the render has exactly that many pictures.
+    func testLengthNotMultipleOf1920IsPaddedToWholePictures() async throws {
+        let sound = sound([.tone(samples: 48_000), .silence(samples: 49_000)])
+        XCTAssertNotEqual(sound.count % 1920, 0)
+        let expected = padded(sound)
+        let render = try await openRender(sound)
+        let seen = try await collectAll(render, expected: expected)
+
+        XCTAssertEqual(seen.count, 51)
+        XCTAssertEqual(seen.count, expected.count / 1920)
+        XCTAssertTrue(seen.last?.endsReply ?? false)
+        XCTAssertLocalPlaces(seen)
+    }
+
+    /// Cancelling while a `next()` call waits for a picture that has not been drawn yet ends
+    /// that call with `nil`, ends the render, and releases its engine.
+    func testCancelWhileNextIsWaiting() async throws {
+        let clock = FakeClock(step: .milliseconds(5))
+        let render = try await openRender(
+            sound([.tone(samples: 48_000), .silence(samples: 48_000)]), clock: clock)
+
+        let waiting = Task { try await render.next() }
+        let deadline = ContinuousClock.now + .seconds(15)
+        while clock.sleepCount() == 0, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        XCTAssertGreaterThan(clock.sleepCount(), 0, "next() never waited")
+
+        await render.cancel()
+        let waited = try await waiting.value
+        XCTAssertNil(waited)
+        XCTAssertNil(try await render.next())
+    }
+
+    /// Cancelling in the middle of a render ends it: pictures already handed out stand, and
+    /// every later call returns `nil` without pulling another picture.
+    func testCancelInTheMiddleEndsTheRender() async throws {
+        let render = try await openRender(
+            sound([.tone(samples: 48_000), .silence(samples: 48_000)]))
+        for _ in 0..<5 {
+            XCTAssertNotNil(try await render.next())
+        }
+
+        await render.cancel()
+        XCTAssertNil(try await render.next())
+        XCTAssertNil(try await render.next())
+
+        let stats = await render.engine.stats
+        XCTAssertEqual(stats.framesPulled, 5)
+    }
+
+    /// With no picture for 30 seconds the waiting call throws, and the render stays stopped:
+    /// the fake clock jumps past the limit on the first wait, so the error comes from the limit
+    /// and not from how fast pictures happen to be drawn.
+    func testNoPictureForThirtySecondsThrows() async throws {
+        let clock = FakeClock(step: .seconds(31))
+        let render = try await openRender(
+            sound([.tone(samples: 48_000), .silence(samples: 48_000)]), clock: clock)
+
+        do {
+            _ = try await render.next()
+            XCTFail("a picture came where the 30-second limit should have thrown")
+        } catch LingoSpeakError.internalFailure(let message) {
+            XCTAssertTrue(message.contains("no picture for 30 seconds"), message)
+        }
+        XCTAssertGreaterThanOrEqual(clock.now(), .seconds(30))
+
+        do {
+            _ = try await render.next()
+            XCTFail("a stopped render handed out a picture")
+        } catch LingoSpeakError.internalFailure(let message) {
+            XCTAssertTrue(message.contains("no picture for 30 seconds"), message)
+        }
+    }
+
+    /// Two renders of the same sound give the same pictures: the same places, ends and picture
+    /// bytes, picture by picture.
+    func testTwoRendersOfSameSoundGiveSamePictures() async throws {
+        let sound = sound([.tone(samples: 48_000), .silence(samples: 48_000)])
+        let expected = padded(sound)
+
+        let first = try await collectAll(try await openRender(sound), expected: expected)
+        let second = try await collectAll(try await openRender(sound), expected: expected)
+
+        XCTAssertEqual(first.count, 50)
+        XCTAssertEqual(first, second)
+    }
+
+    /// A live engine beside a render is changed by the render in no way: its counters stay at
+    /// nothing while the render pulls, and afterwards it still takes sound and hands out its
+    /// reply in order. No output is opened for the live engine either.
+    func testLiveEngineBesideRenderStaysAsItWas() async throws {
+        let live = try await Fixtures.openMaria(pacing: .realtime)
+        let before = await live.stats
+        XCTAssertEqual(before.framesPulled, 0)
+        XCTAssertEqual(before.idleFrames, 0)
+        XCTAssertEqual(before.framesRendered, 0)
+        XCTAssertEqual(before.framesSkipped, 0)
+        XCTAssertEqual(before.framesDiscarded, 0)
+        XCTAssertEqual(before.repeatedPictures, 0)
+
+        let render = try await openRender(
+            sound([.tone(samples: 48_000), .silence(samples: 48_000)]))
+        for _ in 0..<10 {
+            XCTAssertNotNil(try await render.next())
+        }
+        await render.cancel()
+
+        let during = await live.stats
+        XCTAssertEqual(during.framesPulled, before.framesPulled)
+        XCTAssertEqual(during.idleFrames, before.idleFrames)
+        XCTAssertEqual(during.framesRendered, before.framesRendered)
+        XCTAssertEqual(during.framesSkipped, before.framesSkipped)
+        XCTAssertEqual(during.framesDiscarded, before.framesDiscarded)
+        XCTAssertEqual(during.repeatedPictures, before.repeatedPictures)
+
+        let frames = await live.frames()
+        let samples = try Fixtures.speechSamples(rate: 16_000)
+        await live.feed(Array(samples.prefix(32_000)), sampleRate: 16_000)
+        await live.flushTail()
+        let collected = await Fixtures.collect(frames, timeout: .seconds(60)) { $0.endsReply }
+        let reply = collected.map(\.element).filter { !$0.isIdle }
+        let liveStats = await live.stats
+        await live.shutdown()
+
+        XCTAssertGreaterThan(reply.count, 25, "live reply frames: \(reply.count); stats: \(liveStats)")
+        XCTAssertTrue(reply.last?.endsReply ?? false)
+        for (offset, frame) in reply.enumerated() {
+            XCTAssertEqual(frame.audioTime ?? -1, Double(offset) * 0.04, accuracy: 1e-9)
+        }
+        XCTAssertEqual(liveStats.framesSkipped, 0)
+    }
+
+    /// An empty sound is refused before any engine is opened for it.
+    func testEmptySoundIsRefused() async throws {
+        let package = try Fixtures.mariaPackage()
+        do {
+            _ = try await OfflineRender.open(package, samples: [])
+            XCTFail("an empty sound opened a render")
+        } catch LingoSpeakError.invalidArgument {
+            // Refused, as documented.
+        }
+    }
+
+    /// A sound that ends on its last audible picture does not end its last expected picture:
+    /// the render stops there with an error instead of handing out the engine's silent tail
+    /// as if it were the sound's.
+    func testSoundEndingOnSoundStopsAtItsLastPicture() async throws {
+        let render = try await openRender(sound([.tone(samples: 48_000)]))
+        var received = 0
+        do {
+            while try await render.next() != nil {
+                received += 1
+            }
+            XCTFail("a sound ending on sound ended cleanly at its last picture")
+        } catch LingoSpeakError.internalFailure(let message) {
+            XCTAssertTrue(message.contains("did not end its reply"), message)
+            XCTAssertEqual(received, 24)
+        }
+    }
+}

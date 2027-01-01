@@ -771,21 +771,39 @@ public actor AvatarEngine {
         case failed
     }
 
-    private func pull(_ handle: OpaquePointer, played: Double) -> Pulled {
+    /// Pulls one frame from the engine in the one native call, copying it out of the engine's
+    /// memory before the next pull. `nil` when no frame is due yet; throws when the pull fails.
+    /// `played` is the reply time to pull at, as the pump passes it.
+    private func pullFrame(_ handle: OpaquePointer, played: Double) throws -> AvatarFrame? {
         var raw = ls_frame()
         let status = ls_engine_pull_frame(handle, played, &raw)
         switch status {
         case Status.ok:
-            do {
-                return .frame(try copier.copy(raw))
-            } catch {
-                logOnce("pull", error)
-                return .failed
-            }
+            return try copier.copy(raw)
         case Status.notFound:
-            return .nothing
+            return nil
         default:
-            logOnce("pull", LingoSpeakError(status: status, message: Runtime.lastError()))
+            throw LingoSpeakError(status: status, message: Runtime.lastError())
+        }
+    }
+
+    /// Pulls the next reply frame now, without the pump: `nil` when none is drawn yet.
+    ///
+    /// Used by ``OfflineRender``, which asks again only when its reader is ready, so a reader
+    /// that stands still loses no picture and gets none repeated. No pump starts here.
+    func pullNextFrame() throws -> AvatarFrame? {
+        guard let handle else { return nil }
+        return try pullFrame(handle, played: 0)
+    }
+
+    private func pull(_ handle: OpaquePointer, played: Double) -> Pulled {
+        do {
+            if let frame = try pullFrame(handle, played: played) {
+                return .frame(frame)
+            }
+            return .nothing
+        } catch {
+            logOnce("pull", error)
             return .failed
         }
     }

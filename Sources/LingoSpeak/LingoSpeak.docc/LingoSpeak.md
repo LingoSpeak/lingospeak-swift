@@ -54,6 +54,7 @@ AvatarView(engine: engine)
 ### The avatar engine
 
 - ``AvatarEngine``
+- ``OfflineRender``
 - ``EngineOptions``
 - ``Pacing``
 - ``ComputeUnits``
