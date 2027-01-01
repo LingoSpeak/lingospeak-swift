@@ -149,14 +149,14 @@ the engine opened.
 `AvatarView` can also report when each picture goes on screen. Pass `onShow` to be told, on the
 main actor and once for every frame shown, the frame shown and the host time in seconds
 (`CACurrentMediaTime()`, taken as the picture is assigned to the view's layer) at which it goes
-on screen. The frame's `index`, `isRepeat`, `isIdle`, `isSpeech` and `audio` are those of the
+on screen. The frame's `index`, `filmIndex`, `isRepeat`, `isIdle`, `isSpeech` and `audio` are those of the
 picture on the screen. Keep the closure brief, and do not keep the frame longer than you need
 it: its picture comes from a pool of reusable buffers, and a frame you keep holds its buffer
 out of reuse while the engine makes fresh buffers for the frames after it.
 
 ```swift
 AvatarView(engine: engine, showsFrameRate: false, onShow: { frame, hostTime in
-    // frame: the frame shown (frame.index, frame.isRepeat, frame.isIdle, frame.isSpeech,
+    // frame: the frame shown (frame.index, frame.filmIndex, frame.isRepeat, frame.isIdle, frame.isSpeech,
     // frame.audio); hostTime: seconds on the host's elapsed-time clock, meaningful only as
     // a difference from another host time in the same process
 })

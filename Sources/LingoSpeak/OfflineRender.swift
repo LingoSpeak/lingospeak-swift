@@ -19,13 +19,13 @@ import Foundation
 /// silences in the middle, and at the start: each one ends a reply there, and the render goes on
 /// with the next reply.
 ///
-/// Every picture is checked before it is handed out: it is not a repeat, it carries its place in
+/// Every picture is checked before it is handed out: it carries its place in
 /// its reply and the sound time of that place, it was drawn from the same or the next picture
 /// of the film after the one before it (the film turning back to its first picture at its end,
 /// and standing still in silence for the packages whose film does that), and its
 /// samples are exactly the sound, picture by picture, bit for bit. At the last picture the
 /// render also checks that the reply ended there and that the engine handed out no idle,
-/// skipped, discarded or repeated picture. Any break stops
+/// skipped or discarded picture. Any break stops
 /// the render with an error; nothing is handed out for a picture that failed a check.
 ///
 /// ```swift
@@ -37,7 +37,8 @@ import Foundation
 ///
 /// If no picture comes for 30 seconds, ``next()`` throws. ``cancel()`` ends a render at any time,
 /// also while a ``next()`` call is waiting: the waiting and every later call return `nil`, and the
-/// render's engine is released.
+/// render's engine is released. Whoever stops a render early should call `cancel()`; a render
+/// that is simply let go closes its engine as it goes.
 public actor OfflineRender {
     /// The sample rate of the sound a render takes: mono float32 samples at 48 kHz.
     static let sampleRate = 48_000
@@ -65,17 +66,29 @@ public actor OfflineRender {
     private var finished = false
     private var cancelled = false
     private var failure: LingoSpeakError?
-    private var engineClosed = false
-    /// The film place of the picture handed out last, which the next must follow by one.
+    /// The engine shutdown in flight, once closing has begun: every path that closes awaits
+    /// this same task, so no caller returns before the engine is really released.
+    private var closeTask: Task<Void, Never>?
+    /// The engine counts as of the last picture handed out: the next picture is refused when
+    /// they moved by more than the one picture it is.
+    private var lastStats: EngineStats
+    /// The size of the first picture handed out: every later picture must be that size.
+    private var firstPictureSize: (width: Int, height: Int)?
+    /// The film place of the picture handed out last: the next picture's place is this one
+    /// or the next after it.
     private var lastFilmIndex: Int?
     /// Whether a `next()` call is in flight: pictures come one at a time, in the order they are
     /// asked for, so a second call while one waits would only ask out of turn.
     private var nextInFlight = false
 
-    init(engine: AvatarEngine, master: [Float], filmCount: Int, clock: any OfflineRenderClock) {
+    init(
+        engine: AvatarEngine, master: [Float], filmCount: Int,
+        initialStats: EngineStats, clock: any OfflineRenderClock
+    ) {
         self.engine = engine
         self.master = master
         self.filmCount = filmCount
+        self.lastStats = initialStats
         self.clock = clock
     }
 
@@ -118,8 +131,10 @@ public actor OfflineRender {
         let engine = try await AvatarEngine.open(package, options: options)
         await engine.feed(master, sampleRate: sampleRate)
         await engine.flushTail()
+        let initialStats = await engine.stats
         return OfflineRender(
-            engine: engine, master: master, filmCount: package.frameCount, clock: clock)
+            engine: engine, master: master, filmCount: package.frameCount,
+            initialStats: initialStats, clock: clock)
     }
 
     /// The number of pictures in the padded sound.
@@ -148,6 +163,7 @@ public actor OfflineRender {
         if let failure { throw failure }
         if finished || cancelled { return nil }
         let waitingSince = clock.now()
+        var nilPolls = 0
         while true {
             if cancelled { return nil }
             if Task.isCancelled {
@@ -176,8 +192,30 @@ public actor OfflineRender {
                 await closeEngine()
                 throw error
             }
-            if cancelled { return nil }
+            if cancelled || Task.isCancelled {
+                cancelled = true
+                await closeEngine()
+                return nil
+            }
             guard let frame = pulled else {
+                nilPolls += 1
+                if nilPolls % 100 == 0 {
+                    // A failed engine pulls nothing for good: report its failure at once,
+                    // with its reason, instead of waiting out the 30 seconds.
+                    let stats = await engine.stats
+                    if let failed = stats.failed {
+                        let error = LingoSpeakError.internalFailure(
+                            "the engine failed: \(failed)")
+                        failure = error
+                        await closeEngine()
+                        throw error
+                    }
+                    if cancelled || Task.isCancelled {
+                        cancelled = true
+                        await closeEngine()
+                        return nil
+                    }
+                }
                 do {
                     try await clock.sleep(for: Self.pollInterval)
                 } catch {
@@ -189,6 +227,21 @@ public actor OfflineRender {
                 }
                 continue
             }
+            let stats = await engine.stats
+            if cancelled || Task.isCancelled {
+                cancelled = true
+                await closeEngine()
+                return nil
+            }
+            do {
+                try Self.checkCounters(previous: lastStats, current: stats)
+            } catch let error as LingoSpeakError {
+                let wrapped = LingoSpeakError.internalFailure(
+                    "picture \(delivered) of \(totalPictures): \(error.message)")
+                failure = wrapped
+                await closeEngine()
+                throw wrapped
+            }
             do {
                 try check(frame)
             } catch let error as LingoSpeakError {
@@ -197,6 +250,10 @@ public actor OfflineRender {
                 throw error
             }
             delivered += 1
+            lastStats = stats
+            if firstPictureSize == nil {
+                firstPictureSize = (frame.width, frame.height)
+            }
             lastFilmIndex = frame.filmIndex
             slot = frame.endsReply ? 0 : slot + 1
             if delivered == totalPictures {
@@ -219,16 +276,60 @@ public actor OfflineRender {
     /// A ``next()`` call that is waiting returns `nil`, as does every later call. Pictures already
     /// handed out are unaffected.
     public func cancel() async {
-        if finished || cancelled { return }
         cancelled = true
         await closeEngine()
     }
 
-    /// Closes this render's engine, once.
+    /// Closes this render's engine, once: the first caller starts the shutdown and every
+    /// caller, concurrent ones included, waits for that same shutdown to finish.
     private func closeEngine() async {
-        guard !engineClosed else { return }
-        engineClosed = true
-        await engine.shutdown()
+        if let closeTask {
+            await closeTask.value
+            return
+        }
+        let engine = self.engine
+        let task = Task { await engine.shutdown() }
+        closeTask = task
+        await task.value
+    }
+
+    /// Checks the engine counts around one picture: pulled must have moved by exactly that
+    /// one picture, and skipped, discarded and idle must not have moved at all. A picture
+    /// the engine drew again or left out moves skipped, so it is refused here, at the
+    /// picture itself, and never handed out.
+    static func checkCounters(previous: EngineStats, current: EngineStats) throws {
+        if let failed = current.failed {
+            throw LingoSpeakError.internalFailure("the engine failed: \(failed)")
+        }
+        guard current.framesPulled == previous.framesPulled + 1,
+            current.framesSkipped == previous.framesSkipped,
+            current.framesDiscarded == previous.framesDiscarded,
+            current.idleFrames == previous.idleFrames
+        else {
+            throw LingoSpeakError.internalFailure(
+                "the engine counts moved around this picture: pulled "
+                + "\(previous.framesPulled) to \(current.framesPulled), skipped "
+                + "\(previous.framesSkipped) to \(current.framesSkipped), discarded "
+                + "\(previous.framesDiscarded) to \(current.framesDiscarded), idle "
+                + "\(previous.idleFrames) to \(current.idleFrames)")
+        }
+    }
+
+    /// Checks a picture's size: a real picture of the film, and the size the first picture
+    /// of the render was. A placeholder picture the engine hands out for a lost one is
+    /// 1 by 1 and is refused here as well as by the counts.
+    static func checkPictureSize(
+        width: Int, height: Int, first: (width: Int, height: Int)?
+    ) throws {
+        guard width > 1, height > 1 else {
+            throw LingoSpeakError.internalFailure(
+                "the picture is \(width) by \(height), not a picture of the film")
+        }
+        if let first, width != first.width || height != first.height {
+            throw LingoSpeakError.internalFailure(
+                "the picture is \(width) by \(height), expected "
+                + "\(first.width) by \(first.height)")
+        }
     }
 
     /// Checks a picture's place in the film against the picture before it: inside the film, and
@@ -261,9 +362,6 @@ public actor OfflineRender {
         func fail(_ what: String) -> LingoSpeakError {
             LingoSpeakError.internalFailure("picture \(n) of \(totalPictures): \(what)")
         }
-        guard !frame.isRepeat else {
-            throw fail("the picture is a repeat of the one before it")
-        }
         guard let audioTime = frame.audioTime else {
             throw fail("the picture carries no place in a reply (it is idle or closing)")
         }
@@ -273,6 +371,8 @@ public actor OfflineRender {
         do {
             try Self.checkFilmIndex(
                 previous: lastFilmIndex, filmIndex: frame.filmIndex, filmCount: filmCount)
+            try Self.checkPictureSize(
+                width: frame.width, height: frame.height, first: firstPictureSize)
         } catch let error as LingoSpeakError {
             throw fail(error.message)
         }
@@ -306,19 +406,20 @@ public actor OfflineRender {
         }
     }
 
-    /// Checks, after the last picture, that the engine of this render handed out nothing idle,
-    /// skipped, discarded or repeated, and exactly the pictures of the sound.
+    /// Checks, after the last picture, as a backstop to the per-picture counts: the engine
+    /// handed out nothing idle, skipped or discarded, exactly the pictures of the sound,
+    /// and did not fail.
     private func checkFinalCounts() async throws {
         let stats = await engine.stats
         guard stats.failed == nil, stats.idleFrames == 0, stats.framesSkipped == 0,
-            stats.framesDiscarded == 0, stats.repeatedPictures == 0,
+            stats.framesDiscarded == 0,
             stats.framesPulled == totalPictures
         else {
             throw LingoSpeakError.internalFailure(
                 "picture \(totalPictures) of \(totalPictures): the engine counts at the end "
                 + "are pulled \(stats.framesPulled), idle \(stats.idleFrames), skipped "
-                + "\(stats.framesSkipped), discarded \(stats.framesDiscarded), repeated "
-                + "\(stats.repeatedPictures), failed \(stats.failed ?? "no")")
+                + "\(stats.framesSkipped), discarded \(stats.framesDiscarded), "
+                + "failed \(stats.failed ?? "no")")
         }
     }
 }

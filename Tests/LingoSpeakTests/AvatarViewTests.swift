@@ -88,7 +88,7 @@ final class AvatarViewTests: XCTestCase {
         let own = try syntheticFrame(index: 41)
         let second = try syntheticFrame(index: 42)
         coordinator.show(own)
-        coordinator.show(second.withRepeatedPicture(own.pixelBuffer))
+        coordinator.show(second.withRepeatedPicture(own.pixelBuffer, filmIndex: own.filmIndex))
         let direct = recorder.shown
         XCTAssertEqual(direct.map { $0.frame.index }, [41, 42])
         if direct.count == 2 {

@@ -104,8 +104,10 @@ public actor AvatarEngine {
         /// current as frames are delivered and dropped so a long pause costs no rescans.
         var firstPicture: Int?
         /// The last picture this subscriber was handed with a frame of its own, repeated on
-        /// frames whose own picture is dropped. Kept across an empty backlog.
+        /// frames whose own picture is dropped, and that picture's place in the film.
+        /// Kept across an empty backlog.
         var lastKeptPicture: CVPixelBuffer?
+        var lastKeptFilmIndex = 0
         var waiters: [CheckedContinuation<AvatarFrame?, Never>] = []
         var finished = false
         var bufferedPictures = 0
@@ -448,6 +450,7 @@ public actor AvatarEngine {
                 subscriber.bufferedPictures -= 1
                 subscriber.bufferedPictureBytes -= Self.pictureBytes(frame.pixelBuffer)
                 subscriber.lastKeptPicture = frame.pixelBuffer
+                subscriber.lastKeptFilmIndex = frame.filmIndex
                 if subscriber.firstPicture == subscriber.head - 1 {
                     subscriber.firstPicture = Self.firstPicture(
                         in: subscriber.queue, from: subscriber.head)
@@ -843,6 +846,7 @@ public actor AvatarEngine {
             if !subscriber.waiters.isEmpty {
                 let waiter = subscriber.waiters.removeFirst()
                 subscriber.lastKeptPicture = frame.pixelBuffer
+                subscriber.lastKeptFilmIndex = frame.filmIndex
                 frameSubscribers[id] = subscriber
                 waiter.resume(returning: frame)
                 servedWaiter = true
@@ -870,11 +874,15 @@ public actor AvatarEngine {
                 // its own, frozen then so every frame dropped in the same pause repeats
                 // the one picture. A repeat retains no new buffer and counts nothing.
                 let repeated: CVPixelBuffer
+                let repeatedFilmIndex: Int
                 if let kept = subscriber.lastKeptPicture {
                     repeated = kept
+                    repeatedFilmIndex = subscriber.lastKeptFilmIndex
                 } else if let newest = subscriber.queue.last(where: { !$0.isRepeat }) {
                     repeated = newest.pixelBuffer
+                    repeatedFilmIndex = newest.filmIndex
                     subscriber.lastKeptPicture = repeated
+                    subscriber.lastKeptFilmIndex = repeatedFilmIndex
                 } else {
                     break
                 }
@@ -883,7 +891,8 @@ public actor AvatarEngine {
                 subscriber.bufferedPictures -= 1
                 subscriber.droppedPictures += 1
                 repeatedPictureCount += 1
-                subscriber.queue[oldest] = dropped.withRepeatedPicture(repeated)
+                subscriber.queue[oldest] = dropped.withRepeatedPicture(
+                    repeated, filmIndex: repeatedFilmIndex)
                 subscriber.firstPicture = Self.firstPicture(
                     in: subscriber.queue, from: oldest + 1)
             }

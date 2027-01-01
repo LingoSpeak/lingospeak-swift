@@ -100,9 +100,10 @@ public struct AvatarFrame: @unchecked Sendable {
     }
 
     /// The same frame with its picture dropped: `picture` (the last kept picture) stands in
-    /// for this frame's own, and no new picture is retained for it. The audio and every other
+    /// for this frame's own, and `filmIndex` is that picture's place in the film, so the frame
+    /// names the picture it shows. No new picture is retained for it. The audio and every other
     /// field are this frame's own.
-    func withRepeatedPicture(_ picture: CVPixelBuffer) -> AvatarFrame {
+    func withRepeatedPicture(_ picture: CVPixelBuffer, filmIndex: Int) -> AvatarFrame {
         AvatarFrame(
             index: index, pixelBuffer: picture, audio: audio, audioRate: audioRate,
             isSpeech: isSpeech, endsReply: endsReply, audioTime: audioTime,

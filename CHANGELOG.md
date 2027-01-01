@@ -3,6 +3,18 @@
 All notable changes to the LingoSpeak Swift SDK are recorded here. This
 project follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Added
+
+- `OfflineRender`: turn a whole sound into pictures one at a time, without losing or repeating
+  a picture, however slowly the pictures are written.
+- `AvatarFrame.filmIndex`: which picture of the film a frame was drawn from.
+
+### Fixed
+
+- A repeated picture now carries the film place of the picture standing in for it.
+
 ## [0.7.1] - 2026-12-31
 
 The engine now reports how much of the played sound the listener has heard, carried across every timeline reset. This release changes only the Swift wrapper; the binary is unchanged from the previous release.

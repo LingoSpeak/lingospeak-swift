@@ -515,6 +515,183 @@ final class OfflineRenderTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(advances, 20, "the film place barely rose: \(advances)")
     }
 
+    /// Engine counts moving around a picture are refused at that picture: pulled must move
+    /// by exactly one, skipped/discarded/idle must not move, and a failed engine is refused
+    /// with its reason. A picture drawn again or left out moves skipped, so this is the
+    /// check that stops it being handed out.
+    func testEngineCountersMovingAreRefusedAtThatPicture() {
+        var previous = EngineStats()
+        previous.framesPulled = 41
+        var current = EngineStats()
+        current.framesPulled = 42
+        XCTAssertNoThrow(
+            try OfflineRender.checkCounters(previous: previous, current: current))
+
+        var skipped = current
+        skipped.framesSkipped = 1
+        var discarded = current
+        discarded.framesDiscarded = 1
+        var idle = current
+        idle.idleFrames = 1
+        var jumped = current
+        jumped.framesPulled = 44
+        var stuck = current
+        stuck.framesPulled = 41
+        for (name, moved) in [
+            ("skipped", skipped), ("discarded", discarded), ("idle", idle),
+            ("pulled jumped", jumped), ("pulled stuck", stuck),
+        ] {
+            XCTAssertThrowsError(
+                try OfflineRender.checkCounters(previous: previous, current: moved)
+            ) { error in
+                guard case LingoSpeakError.internalFailure = error else {
+                    XCTFail("\(name) refused with the wrong error: \(error)")
+                    return
+                }
+            }
+        }
+
+        var failed = current
+        failed.failed = "drawing stopped"
+        XCTAssertThrowsError(
+            try OfflineRender.checkCounters(previous: previous, current: failed)
+        ) { error in
+            guard case LingoSpeakError.internalFailure(let message) = error else {
+                XCTFail("a failed engine refused with the wrong error: \(error)")
+                return
+            }
+            XCTAssertTrue(message.contains("drawing stopped"), message)
+        }
+    }
+
+    /// A picture that is not a real picture of the film, or not the size the first picture
+    /// was, is refused.
+    func testWrongPictureSizeIsRefused() {
+        XCTAssertNoThrow(
+            try OfflineRender.checkPictureSize(width: 720, height: 1280, first: nil))
+        XCTAssertNoThrow(
+            try OfflineRender.checkPictureSize(
+                width: 720, height: 1280, first: (width: 720, height: 1280)))
+        XCTAssertThrowsError(
+            try OfflineRender.checkPictureSize(width: 1, height: 1, first: nil)
+        ) { error in
+            guard case LingoSpeakError.internalFailure = error else {
+                XCTFail("refused with the wrong error: \(error)")
+                return
+            }
+        }
+        XCTAssertThrowsError(
+            try OfflineRender.checkPictureSize(
+                width: 512, height: 512, first: (width: 720, height: 1280))
+        ) { error in
+            guard case LingoSpeakError.internalFailure = error else {
+                XCTFail("refused with the wrong error: \(error)")
+                return
+            }
+        }
+        XCTAssertThrowsError(
+            try OfflineRender.checkPictureSize(
+                width: 720, height: 720, first: (width: 720, height: 1280))
+        ) { error in
+            guard case LingoSpeakError.internalFailure = error else {
+                XCTFail("refused with the wrong error: \(error)")
+                return
+            }
+        }
+    }
+
+    /// Cancelling the consuming task while its `next()` waits ends the render like
+    /// `cancel()`: the waiting call returns `nil`, later calls return `nil`, and no picture
+    /// is pulled after it.
+    func testTaskCancellationWhileNextIsWaitingEndsTheRender() async throws {
+        let clock = FakeClock(step: .milliseconds(5))
+        let render = try await openRender(
+            sound([.tone(samples: 48_000), .silence(samples: 48_000)]), clock: clock)
+
+        let waiting = Task { try await render.next() }
+        let deadline = ContinuousClock.now + .seconds(15)
+        while clock.sleepCount() == 0, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        XCTAssertGreaterThan(clock.sleepCount(), 0, "next() never waited")
+
+        waiting.cancel()
+        let waited = try await waiting.value
+        XCTAssertNil(waited)
+        let after = try await render.next()
+        XCTAssertNil(after)
+        let stats = await render.engine.stats
+        XCTAssertEqual(stats.framesPulled, 0)
+    }
+
+    /// A second `cancel()` waits for the same engine release as the first: when both have
+    /// returned, the engine is shut down and hands out nothing more.
+    func testSecondCancelWaitsForTheEngineToBeReleased() async throws {
+        let render = try await openRender(
+            sound([.tone(samples: 48_000), .silence(samples: 48_000)]))
+        let first = try await render.next()
+        XCTAssertNotNil(first)
+        let second = try await render.next()
+        XCTAssertNotNil(second)
+
+        let firstCancel = Task { await render.cancel() }
+        let secondCancel = Task { await render.cancel() }
+        await firstCancel.value
+        await secondCancel.value
+
+        let after = try await render.next()
+        XCTAssertNil(after)
+        let stats = await render.engine.stats
+        XCTAssertEqual(stats.framesPulled, 2)
+        let pulled = try await render.engine.pullNextFrame()
+        XCTAssertNil(pulled, "a released engine handed out a picture")
+    }
+
+    /// Boundary sounds: one sample is one picture once padded, and its sample is carried
+    /// bit for bit with silence after it.
+    func testOneSampleSoundIsOnePicture() async throws {
+        let render = try await openRender([0.5])
+        let seen = try await collectAll(render, expected: padded([0.5]))
+        XCTAssertEqual(seen.count, 1)
+        XCTAssertTrue(seen.first?.endsReply ?? false)
+    }
+
+    /// Boundary sounds: one picture of silence is one picture, ending its reply.
+    func testOnePictureSilence() async throws {
+        let silent = [Float](repeating: 0, count: 1920)
+        let render = try await openRender(silent)
+        let seen = try await collectAll(render, expected: silent)
+        XCTAssertEqual(seen.count, 1)
+        XCTAssertTrue(seen.first?.endsReply ?? false)
+    }
+
+    /// Boundary sounds: 0.6 seconds of all silence is fifteen pictures, the last ending
+    /// its reply.
+    func testAllSilencePointSixSeconds() async throws {
+        let silent = sound([.silence(samples: 28_800)])
+        let render = try await openRender(silent)
+        let seen = try await collectAll(render, expected: silent)
+        XCTAssertEqual(seen.count, 15)
+        XCTAssertTrue(seen.last?.endsReply ?? false)
+    }
+
+    /// Boundary sounds: a tone with only 0.3 seconds of silence after it stops at its last
+    /// expected picture with the short-tail error, after exactly the pictures before it.
+    func testShortSilenceTailStopsAtLastExpectedPicture() async throws {
+        let render = try await openRender(
+            sound([.tone(samples: 48_000), .silence(samples: 14_400)]))
+        var received = 0
+        do {
+            while try await render.next() != nil {
+                received += 1
+            }
+            XCTFail("a short silence tail ended cleanly at its last picture")
+        } catch LingoSpeakError.internalFailure(let message) {
+            XCTAssertTrue(message.contains("did not end its reply"), message)
+            XCTAssertEqual(received, 32)
+        }
+    }
+
     /// An empty sound is refused before any engine is opened for it.
     func testEmptySoundIsRefused() async throws {
         let package = try Fixtures.mariaPackage()
