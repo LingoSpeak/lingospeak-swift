@@ -24,7 +24,9 @@ import LingoSpeakCore
 /// initialisms spelled letter by letter. Word ranges count graphemes of the
 /// text given. A word no rule could sound (one with no Latin letters) is left
 /// out of `words`; the other words' times still join up around it. The same
-/// text at the same speed gives the same sound. A whole line is one run of
+/// text at the same speed gives the same lengths and word times; the sound
+/// itself carries the voice's breath noise, which varies between runs.
+/// A whole line is one run of
 /// the voice while it fits; only a longer line is divided, at an end mark,
 /// else a comma, else the space nearest the middle.
 ///
