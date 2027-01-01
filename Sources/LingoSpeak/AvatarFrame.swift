@@ -23,6 +23,9 @@ public struct AvatarFrame: @unchecked Sendable {
     /// The frame's position in the engine's output, from 0. Reply frames count from the start of
     /// their reply.
     public let index: Int
+    /// Which picture of the film, counted from 0, this picture was drawn from; it may stay the
+    /// same from picture to picture while the avatar is silent, depending on the package.
+    public let filmIndex: Int
     /// The picture: BGRA, 8 bits a channel, IOSurface-backed, so it can be shown in a layer or a
     /// Metal texture without another copy. On a frame whose picture was dropped for a reader
     /// that fell behind (see the type documentation) this is the last kept picture repeated,
@@ -73,9 +76,10 @@ public struct AvatarFrame: @unchecked Sendable {
     init(
         index: Int, pixelBuffer: CVPixelBuffer, audio: AVAudioPCMBuffer, audioRate: Double,
         isSpeech: Bool, endsReply: Bool, audioTime: TimeInterval?, playoutTime: PlayoutTime? = nil,
-        isRepeat: Bool = false
+        isRepeat: Bool = false, filmIndex: Int = 0
     ) {
         self.index = index
+        self.filmIndex = filmIndex
         self.pixelBuffer = pixelBuffer
         self.audio = audio
         self.audioRate = audioRate
@@ -92,16 +96,17 @@ public struct AvatarFrame: @unchecked Sendable {
             index: index, pixelBuffer: pixelBuffer, audio: audio, audioRate: audioRate,
             isSpeech: isSpeech, endsReply: endsReply, audioTime: audioTime,
             playoutTime: PlayoutTime(sample: sample, rate: rate),
-            isRepeat: isRepeat)
+            isRepeat: isRepeat, filmIndex: filmIndex)
     }
 
     /// The same frame with its picture dropped: `picture` (the last kept picture) stands in
-    /// for this frame's own, and no new picture is retained for it. The audio and every other
+    /// for this frame's own, and `filmIndex` is that picture's place in the film, so the frame
+    /// names the picture it shows. No new picture is retained for it. The audio and every other
     /// field are this frame's own.
-    func withRepeatedPicture(_ picture: CVPixelBuffer) -> AvatarFrame {
+    func withRepeatedPicture(_ picture: CVPixelBuffer, filmIndex: Int) -> AvatarFrame {
         AvatarFrame(
             index: index, pixelBuffer: picture, audio: audio, audioRate: audioRate,
             isSpeech: isSpeech, endsReply: endsReply, audioTime: audioTime,
-            playoutTime: playoutTime, isRepeat: true)
+            playoutTime: playoutTime, isRepeat: true, filmIndex: filmIndex)
     }
 }

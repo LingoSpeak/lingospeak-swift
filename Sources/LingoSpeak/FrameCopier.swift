@@ -36,7 +36,8 @@ final class FrameCopier {
             audioRate: Double(rate),
             isSpeech: frame.is_speech != 0,
             endsReply: frame.ends_reply != 0,
-            audioTime: frame.has_audio_time != 0 ? frame.audio_time : nil
+            audioTime: frame.has_audio_time != 0 ? frame.audio_time : nil,
+            filmIndex: Int(frame.film_index)
         )
     }
 

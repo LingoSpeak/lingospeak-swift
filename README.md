@@ -5,7 +5,8 @@ in a few lines the avatar listens to the microphone, answers with a local voice 
 with its lips in sync with its voice.
 
 - **`LingoSpeak`**: talking avatars (speech audio in, video frames out), the voice agent
-  (microphone, transcription and spoken replies, with barge-in), the avatar library and metering.
+  (microphone, transcription and spoken replies, with barge-in), narration (a text spoken whole
+  from a voice folder, with every word's time), the avatar library and metering.
 - **`LingoSpeakUI`**: `AvatarView`, a view that draws avatar frames for display in an app.
 
 Status, plainly:
@@ -71,7 +72,7 @@ Then depend on it from your app:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/LingoSpeak/lingospeak-swift.git", from: "0.7.1"),
+    .package(url: "https://github.com/LingoSpeak/lingospeak-swift.git", from: "0.7.2"),
 ],
 targets: [
     .executableTarget(
@@ -149,14 +150,14 @@ the engine opened.
 `AvatarView` can also report when each picture goes on screen. Pass `onShow` to be told, on the
 main actor and once for every frame shown, the frame shown and the host time in seconds
 (`CACurrentMediaTime()`, taken as the picture is assigned to the view's layer) at which it goes
-on screen. The frame's `index`, `isRepeat`, `isIdle`, `isSpeech` and `audio` are those of the
+on screen. The frame's `index`, `filmIndex`, `isRepeat`, `isIdle`, `isSpeech` and `audio` are those of the
 picture on the screen. Keep the closure brief, and do not keep the frame longer than you need
 it: its picture comes from a pool of reusable buffers, and a frame you keep holds its buffer
 out of reuse while the engine makes fresh buffers for the frames after it.
 
 ```swift
 AvatarView(engine: engine, showsFrameRate: false, onShow: { frame, hostTime in
-    // frame: the frame shown (frame.index, frame.isRepeat, frame.isIdle, frame.isSpeech,
+    // frame: the frame shown (frame.index, frame.filmIndex, frame.isRepeat, frame.isIdle, frame.isSpeech,
     // frame.audio); hostTime: seconds on the host's elapsed-time clock, meaningful only as
     // a difference from another host time in the same process
 })
@@ -362,7 +363,7 @@ this list.
 
 ## Status
 
-Version 0.7.1, macOS and iOS. The engine is a closed-source binary, fetched by SwiftPM as a
+Version 0.7.2, macOS and iOS. The engine is a closed-source binary, fetched by SwiftPM as a
 remote binary target with a checksum, so consumers need no runtime checkout and no GitHub
 authentication for the binary; see Install. macOS has the full voice agent. iOS is avatar-only
 (device and simulator slices, no voice agent surface), and iOS support is not yet proven on a

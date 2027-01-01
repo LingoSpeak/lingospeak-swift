@@ -17,8 +17,8 @@ let package = Package(
         // SwiftPM verifies its checksum and needs no GitHub authentication for it.
         .binaryTarget(
             name: "LingoSpeakCore",
-            url: "https://downloads.lingospeak.ai/releases/v0.7.1/LingoSpeakCore.xcframework.zip",
-            checksum: "1a605bec5326083da39317e665266ff1e8ce7eae400778b0efa1847999444261"
+            url: "https://downloads.lingospeak.ai/releases/v0.7.2/LingoSpeakCore.xcframework.zip",
+            checksum: "fa1c5055ec8c81633c3a2452acd21c556a5050a2348d5c03e95c75f02c07c060"
         ),
         .target(
             name: "LingoSpeak",

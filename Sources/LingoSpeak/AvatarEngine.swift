@@ -104,8 +104,10 @@ public actor AvatarEngine {
         /// current as frames are delivered and dropped so a long pause costs no rescans.
         var firstPicture: Int?
         /// The last picture this subscriber was handed with a frame of its own, repeated on
-        /// frames whose own picture is dropped. Kept across an empty backlog.
+        /// frames whose own picture is dropped, and that picture's place in the film.
+        /// Kept across an empty backlog.
         var lastKeptPicture: CVPixelBuffer?
+        var lastKeptFilmIndex = 0
         var waiters: [CheckedContinuation<AvatarFrame?, Never>] = []
         var finished = false
         var bufferedPictures = 0
@@ -448,6 +450,7 @@ public actor AvatarEngine {
                 subscriber.bufferedPictures -= 1
                 subscriber.bufferedPictureBytes -= Self.pictureBytes(frame.pixelBuffer)
                 subscriber.lastKeptPicture = frame.pixelBuffer
+                subscriber.lastKeptFilmIndex = frame.filmIndex
                 if subscriber.firstPicture == subscriber.head - 1 {
                     subscriber.firstPicture = Self.firstPicture(
                         in: subscriber.queue, from: subscriber.head)
@@ -771,21 +774,39 @@ public actor AvatarEngine {
         case failed
     }
 
-    private func pull(_ handle: OpaquePointer, played: Double) -> Pulled {
+    /// Pulls one frame from the engine in the one native call, copying it out of the engine's
+    /// memory before the next pull. `nil` when no frame is due yet; throws when the pull fails.
+    /// `played` is the reply time to pull at, as the pump passes it.
+    private func pullFrame(_ handle: OpaquePointer, played: Double) throws -> AvatarFrame? {
         var raw = ls_frame()
         let status = ls_engine_pull_frame(handle, played, &raw)
         switch status {
         case Status.ok:
-            do {
-                return .frame(try copier.copy(raw))
-            } catch {
-                logOnce("pull", error)
-                return .failed
-            }
+            return try copier.copy(raw)
         case Status.notFound:
-            return .nothing
+            return nil
         default:
-            logOnce("pull", LingoSpeakError(status: status, message: Runtime.lastError()))
+            throw LingoSpeakError(status: status, message: Runtime.lastError())
+        }
+    }
+
+    /// Pulls the next reply frame now, without the pump: `nil` when none is drawn yet.
+    ///
+    /// Used by ``OfflineRender``, which asks again only when its reader is ready, so a reader
+    /// that stands still loses no picture and gets none repeated. No pump starts here.
+    func pullNextFrame() throws -> AvatarFrame? {
+        guard let handle else { return nil }
+        return try pullFrame(handle, played: 0)
+    }
+
+    private func pull(_ handle: OpaquePointer, played: Double) -> Pulled {
+        do {
+            if let frame = try pullFrame(handle, played: played) {
+                return .frame(frame)
+            }
+            return .nothing
+        } catch {
+            logOnce("pull", error)
             return .failed
         }
     }
@@ -825,6 +846,7 @@ public actor AvatarEngine {
             if !subscriber.waiters.isEmpty {
                 let waiter = subscriber.waiters.removeFirst()
                 subscriber.lastKeptPicture = frame.pixelBuffer
+                subscriber.lastKeptFilmIndex = frame.filmIndex
                 frameSubscribers[id] = subscriber
                 waiter.resume(returning: frame)
                 servedWaiter = true
@@ -852,11 +874,15 @@ public actor AvatarEngine {
                 // its own, frozen then so every frame dropped in the same pause repeats
                 // the one picture. A repeat retains no new buffer and counts nothing.
                 let repeated: CVPixelBuffer
+                let repeatedFilmIndex: Int
                 if let kept = subscriber.lastKeptPicture {
                     repeated = kept
+                    repeatedFilmIndex = subscriber.lastKeptFilmIndex
                 } else if let newest = subscriber.queue.last(where: { !$0.isRepeat }) {
                     repeated = newest.pixelBuffer
+                    repeatedFilmIndex = newest.filmIndex
                     subscriber.lastKeptPicture = repeated
+                    subscriber.lastKeptFilmIndex = repeatedFilmIndex
                 } else {
                     break
                 }
@@ -865,7 +891,8 @@ public actor AvatarEngine {
                 subscriber.bufferedPictures -= 1
                 subscriber.droppedPictures += 1
                 repeatedPictureCount += 1
-                subscriber.queue[oldest] = dropped.withRepeatedPicture(repeated)
+                subscriber.queue[oldest] = dropped.withRepeatedPicture(
+                    repeated, filmIndex: repeatedFilmIndex)
                 subscriber.firstPicture = Self.firstPicture(
                     in: subscriber.queue, from: oldest + 1)
             }
